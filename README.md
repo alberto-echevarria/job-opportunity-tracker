@@ -1,6 +1,6 @@
-# netjob-tracker
+# job-tracker
 
-Tracks entry-level network engineer openings (roles asking for 3 years of experience or less) at big tech and telecom companies. It reads each company's own careers site rather than LinkedIn or Indeed. It stores what it sees in SQLite, alerts you about new matches by email, Discord or Telegram, and keeps a filterable list you can open in a browser.
+Tracks [your desired position] openings (roles asking for 3 years of experience or less) at big tech and telecom companies. It reads each company's own careers site rather than LinkedIn or Indeed. It stores what it sees in SQLite, alerts you about new matches by email, Discord or Telegram, and keeps a filterable list you can open in a browser.
 
 ## How it works
 
