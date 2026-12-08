@@ -1,0 +1,155 @@
+# Companies to track. Each entry needs a `name` and a `type`:
+#   greenhouse | ashby | lever   -> public job-board APIs, need `slug`
+#   workday                       -> needs host + site (both visible in the careers URL)
+#   amazon                        -> amazon.jobs search API
+#   browser                       -> headless Chromium; needs search_url + link_pattern
+#
+# "verified" below = endpoint confirmed in Dec 2026. "verify" = best known config;
+# run `python -m jobtracker check --company NAME` once and fix it if it shows FAIL/EMPTY.
+# Set `enabled: false` to pause a company without deleting it.
+
+companies:
+  # ---------------- AI / big tech (API sources: fast and reliable) ----------------
+  - name: Amazon            # incl. AWS "Network Development Engineer" roles. verified
+    type: amazon
+
+  - name: NVIDIA            # verified
+    type: workday
+    host: nvidia.wd5.myworkdayjobs.com
+    site: NVIDIAExternalCareerSite
+
+  - name: SpaceX            # incl. Starlink. verified
+    type: greenhouse
+    slug: spacex
+
+  - name: OpenAI            # verified
+    type: ashby
+    slug: openai
+
+  - name: Anthropic         # verify
+    type: greenhouse
+    slug: anthropic
+
+  - name: xAI               # verified
+    type: greenhouse
+    slug: xai
+
+  - name: CoreWeave         # GPU cloud with Dallas-area data centers. verified
+    type: greenhouse
+    slug: coreweave
+
+  - name: Cloudflare        # verify
+    type: greenhouse
+    slug: cloudflare
+
+  - name: Databricks        # verify
+    type: greenhouse
+    slug: databricks
+
+  - name: Roblox            # verify
+    type: greenhouse
+    slug: roblox
+
+  - name: Intel             # verify
+    type: workday
+    host: intel.wd1.myworkdayjobs.com
+    site: External
+
+  - name: Salesforce        # verify
+    type: workday
+    host: salesforce.wd12.myworkdayjobs.com
+    site: External_Career_Site
+
+  - name: Equinix           # data centers incl. Dallas campus. verify
+    type: workday
+    host: equinix.wd1.myworkdayjobs.com
+    site: External
+
+  - name: HPE (Juniper)     # verify
+    type: workday
+    host: hpe.wd5.myworkdayjobs.com
+    site: Jobsathpe
+
+  # ---------------- Big tech without a public API (headless browser) ----------------
+  - name: Google
+    type: browser
+    search_url: "https://www.google.com/about/careers/applications/jobs/results/?q={query}&location=United%20States&target_level=EARLY&target_level=MID&page={page}"
+    link_pattern: "/careers/applications/jobs/results/\\d+"
+    pages: 3
+
+  - name: Meta
+    type: browser
+    search_url: "https://www.metacareers.com/jobsearch?q={query}"
+    link_pattern: "metacareers\\.com/(?:v2/)?jobs/\\d{6,}"
+    scrolls: 6
+    queries: ["network engineer", "production engineer network"]
+
+  - name: Apple
+    type: browser
+    search_url: "https://jobs.apple.com/en-us/search?search={query}&sort=newest&location=united-states-USA&page={page}"
+    link_pattern: "jobs\\.apple\\.com/en-us/details/[\\w-]+"
+    pages: 2
+
+  - name: Microsoft
+    type: browser
+    search_url: "https://apply.careers.microsoft.com/careers?domain=microsoft.com&query={query}&location=United%20States"
+    link_pattern: "apply\\.careers\\.microsoft\\.com/careers/job/\\d+"
+    scrolls: 5
+
+  - name: Tesla             # Tesla's site often blocks automated browsers; see README
+    type: browser
+    search_url: "https://www.tesla.com/careers/search/?query={query}&site=US"
+    link_pattern: "tesla\\.com/careers/search/job/[\\w-]+-\\d+"
+    scrolls: 4
+
+  - name: Netflix           # verify
+    type: browser
+    search_url: "https://explore.jobs.netflix.net/careers?query={query}"
+    link_pattern: "explore\\.jobs\\.netflix\\.net/careers/job/\\d+"
+
+  - name: Oracle            # OCI networking. verify
+    type: browser
+    search_url: "https://careers.oracle.com/en/sites/jobsearch/jobs?keyword={query}&location=United%20States"
+    link_pattern: "careers\\.oracle\\.com/.*/job/\\d+"
+
+  - name: Cisco             # verify
+    type: browser
+    search_url: "https://careers.cisco.com/global/en/search-results?keywords={query}"
+    link_pattern: "careers\\.cisco\\.com/global/en/job/\\d+"
+
+  # ---------------- Telecom ----------------
+  - name: AT&T              # Dallas HQ. verified
+    type: workday
+    host: att.wd1.myworkdayjobs.com
+    site: ATTGeneral
+
+  - name: AT&T Early Career # new-grad / Technology Development Program. verified
+    type: workday
+    host: att.wd1.myworkdayjobs.com
+    site: ATTCollege
+    queries: ["network", "engineer"]
+
+  - name: Comcast           # verified
+    type: workday
+    host: comcast.wd5.myworkdayjobs.com
+    site: Comcast_Careers
+
+  - name: Verizon           # big Irving/Southlake presence. verify
+    type: browser
+    search_url: "https://mycareer.verizon.com/jobs/?search={query}&pagesize=50"
+    link_pattern: "(?i)mycareer\\.verizon\\.com/jobs/r-\\d+"
+
+  - name: T-Mobile          # Frisco office. verify
+    type: browser
+    search_url: "https://careers.t-mobile.com/search-jobs/{query}"
+    link_pattern: "careers\\.t-mobile\\.com/[\\w-]+/job/[0-9A-F]{32}"
+
+  - name: Nokia             # Dallas/Plano offices. verify
+    type: browser
+    search_url: "https://jobs.nokia.com/en/sites/CX_1/jobs?keyword={query}&location=United%20States"
+    link_pattern: "/job/\\d+"
+
+  - name: Ericsson          # Plano US HQ. verify
+    type: browser
+    search_url: "https://jobs.ericsson.com/careers?query={query}&location=United%20States"
+    link_pattern: "jobs\\.ericsson\\.com/careers/job/\\d+"

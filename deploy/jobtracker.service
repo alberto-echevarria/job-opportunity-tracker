@@ -1,0 +1,13 @@
+# One scrape run. Triggered by jobtracker.timer.
+# Install as a user unit:  cp deploy/jobtracker.* ~/.config/systemd/user/
+[Unit]
+Description=Network engineer job tracker run
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/netjob-tracker
+ExecStart=%h/netjob-tracker/.venv/bin/python -m jobtracker run
+TimeoutStartSec=45min
+Nice=10

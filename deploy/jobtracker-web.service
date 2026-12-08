@@ -1,0 +1,13 @@
+# Always-on job list page. Edit --host to your Tailscale IP (tailscale ip -4)
+# so it is reachable from your laptop/phone on the tailnet but not the internet.
+[Unit]
+Description=Job tracker web list
+After=network-online.target tailscaled.service
+
+[Service]
+WorkingDirectory=%h/netjob-tracker
+ExecStart=%h/netjob-tracker/.venv/bin/python -m jobtracker serve --host 100.x.y.z --port 8088
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

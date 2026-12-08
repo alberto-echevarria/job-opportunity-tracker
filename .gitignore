@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.pytest_cache/
+data/
+output/
+config.yaml
+.env
+logs/
+search.yaml
+*.lock
+.DS_Store
+logs/
+search.yaml
+*.lock
+.DS_Store
