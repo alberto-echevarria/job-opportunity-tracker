@@ -153,3 +153,34 @@ companies:
     type: browser
     search_url: "https://jobs.ericsson.com/careers?query={query}&location=United%20States"
     link_pattern: "jobs\\.ericsson\\.com/careers/job/\\d+"
+
+  # ---------------- Defense / chips / finance (added Dec 2026) ----------------
+  - name: Lockheed Martin   # Fort Worth (Aeronautics) is in DFW. Many roles need a clearance. verified
+    type: browser
+    search_url: "https://www.lockheedmartinjobs.com/search-jobs/{query}/694/{page}"
+    link_pattern: "lockheedmartinjobs\\.com/job/[\\w-]+/[\\w-]+/694/\\d+"
+    pages: 3
+
+  - name: AMD               # verified
+    type: browser
+    search_url: "https://careers.amd.com/careers-home/jobs?keywords={query}&location=United%20States&page={page}"
+    link_pattern: "careers\\.amd\\.com/(?:careers-home/)?jobs/\\d+"
+    pages: 2
+
+  - name: Capital One       # Plano campus is in DFW. verified
+    type: workday
+    host: capitalone.wd12.myworkdayjobs.com
+    site: Capital_One
+
+  - name: Citi              # Irving campus is in DFW. "AVP" = mid level, "Vice President" = senior. verified
+    type: browser
+    search_url: "https://jobs.citi.com/search-jobs/{query}/287/{page}"
+    link_pattern: "jobs\\.citi\\.com/job/[\\w-]+/[\\w-]+/287/\\d+"
+    pages: 3
+
+  - name: JPMorgan Chase    # Plano campus is in DFW. Titles like "Infrastructure Engineer III - Network". verify
+    type: browser
+    search_url: "https://jpmc.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001/jobs?keyword={query}&location=United+States&locationId=300000000289738&locationLevel=country&mode=location"
+    link_pattern: "/sites/CX_1001/job/\\d+"
+    scrolls: 6
+    queries: ["network engineer", "infrastructure engineer network"]

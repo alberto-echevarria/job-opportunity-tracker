@@ -1,12 +1,14 @@
 """Adapter + pipeline tests against recorded-shape payloads (no network)."""
 import json
 
-from jobtracker import tracker
+from jobtracker import settings, tracker
 from jobtracker.report import render_html
 from jobtracker.store import Store
 from jobtracker.sources import make_source
+from jobtracker.view import matches
 
-SETTINGS = {"request_delay_seconds": 0, "max_required_years": 3, "queries": ["network engineer"]}
+SETTINGS = {"request_delay_seconds": 0, "queries": ["network engineer"]}
+SEARCH = {**settings.DEFAULTS, "search_keywords": ["network engineer"]}
 
 
 class Resp:
@@ -56,22 +58,38 @@ def test_greenhouse_pipeline(tmp_path):
 
     import jobtracker.tracker as t
     t.make_session = lambda: s
-    res = tracker.run(SETTINGS, cfg, store)
+    res = tracker.run(SETTINGS, SEARCH, cfg, store)
     assert res.errors == {}
-    m = store.matches()
+    m = matches(store.all_rows(), SEARCH)
     assert [j["title"] for j in m] == ["Network Engineer, Starlink"]
-    assert m[0]["req_years"] == 2 and m[0]["level"] == "entry"
+    assert m[0]["req_years"] == 2 and m[0]["level"] == "junior"
     assert res.new_matches == []  # first run seeds silently
+    # the senior role was stored without opening it, and shows once "senior" is selected
+    assert not any("/jobs/2" in c[0] for c in s.calls)
+    senior = matches(store.all_rows(), {**SEARCH, "levels": ["senior"]})
+    assert [j["title"] for j in senior] == ["Senior Network Engineer"]
 
     # second run: a new posting appears and should alert; job 2 disappears -> closed
     GH_LIST["jobs"].append({"id": 5, "title": "Network Development Engineer", "absolute_url": "https://x/5",
                             "location": {"name": "Dallas, TX"}})
+    GH_LIST["jobs"] = [j for j in GH_LIST["jobs"] if j["id"] != 2]
     s.routes = {"/jobs/5": {"content": "no years stated"}, "/jobs/1": GH_DETAIL, "/boards/spacex/jobs": GH_LIST}
-    res = tracker.run(SETTINGS, cfg, store)
+    res = tracker.run(SETTINGS, SEARCH, cfg, store)
     assert [j["title"] for j in res.new_matches] == ["Network Development Engineer"]
     assert res.new_matches[0]["dfw"] == 1 and res.new_matches[0]["level"] == "unclear"
-    html = render_html(store.matches(include_closed=True), store.last_runs())
+    assert store.get("SpaceX:2")["active"] == 0
+    html = render_html(matches(store.all_rows(), SEARCH), store.last_runs(), SEARCH)
     assert "Network Development Engineer" in html and "</script>" in html
+
+    # widening keywords later: a stored-but-irrelevant title gets read on the next run
+    wide = {**SEARCH, "title_exclude": []}
+    s.routes["/jobs/3"] = {"content": "1 year of experience"}
+    GH_LIST["jobs"].append({"id": 6, "title": "Network Sales Engineer", "absolute_url": "https://x/6",
+                            "location": {"name": "Austin, TX"}})
+    tracker.run(SETTINGS, SEARCH, cfg, store)  # stored, not relevant
+    s.routes["/jobs/6"] = {"content": "1 year of experience"}
+    res = tracker.run(SETTINGS, wide, cfg, store)
+    assert [j["title"] for j in res.new_matches] == ["Network Sales Engineer"]
 
 
 def test_workday_adapter_paging_and_details():
@@ -109,7 +127,7 @@ def test_amazon_adapter():
     (j,) = src.list_jobs()
     assert j.url == "https://www.amazon.jobs/en/jobs/3194636/network-development-engineer"
     assert j.posted == "March 3, 2026"
-    assert tracker.classify(j, SETTINGS)["years"] == 3
+    assert tracker.read_posting(j)["years"] == 3
 
 
 def test_ashby_adapter():
@@ -121,13 +139,65 @@ def test_ashby_adapter():
     src = make_source({"name": "OpenAI", "type": "ashby", "slug": "openai"}, FakeSession({"openai": data}), SETTINGS)
     (j,) = src.list_jobs()
     assert j.location == "San Francisco; Abilene, TX"
-    assert tracker.classify(j, SETTINGS)["level"] == "excluded"
+    assert tracker.read_posting(j)["years"] == 4
 
 
 def test_status_roundtrip(tmp_path):
     from jobtracker.models import Job
     st = Store(tmp_path / "j.db")
-    st.insert(Job("Meta", "123", "Network Engineer", "https://m/123", "Menlo Park, CA"), "unclear", "")
+    st.insert(Job("Meta", "123", "Network Engineer", "https://m/123", "Menlo Park, CA"), "us")
     assert st.set_status("Meta:123", "applied")
-    assert st.matches()[0]["status"] == "applied"
+    assert matches(st.all_rows(), SEARCH)[0]["status"] == "applied"
     assert json.dumps(st.last_runs()) == "[]"
+
+
+def test_migrates_v01_database(tmp_path):
+    import sqlite3
+    db = sqlite3.connect(tmp_path / "old.db")
+    db.executescript("""CREATE TABLE jobs (key TEXT PRIMARY KEY, company TEXT NOT NULL, title TEXT NOT NULL,
+      url TEXT, location TEXT, posted TEXT, level TEXT, reason TEXT, req_years INTEGER, evidence TEXT,
+      dfw INTEGER DEFAULT 0, remote INTEGER DEFAULT 0, clearance INTEGER DEFAULT 0, first_seen TEXT,
+      last_seen TEXT, active INTEGER DEFAULT 1, status TEXT DEFAULT 'new', notes TEXT DEFAULT '');
+      INSERT INTO jobs (key, company, title, location, level, reason, req_years, active)
+      VALUES ('A:1','A','Network Engineer','Dallas, TX','entry','asks 3+ yrs',3,1),
+             ('A:2','A','Senior Network Engineer','Dallas, TX','excluded','senior title',NULL,1);""")
+    db.commit(); db.close()
+    st = Store(tmp_path / "old.db")
+    lv = {r["key"]: r["level"] for r in matches(st.all_rows(), {**SEARCH, "levels": settings.LEVELS})}
+    assert lv == {"A:1": "junior", "A:2": "senior"}
+
+
+def test_settings_roundtrip(tmp_path):
+    path = tmp_path / "search.yaml"
+    s = settings.load(path, legacy_config={"queries": ["noc engineer"]})
+    assert path.exists() and s["search_keywords"] == ["noc engineer"]
+    v = settings.validate({**s, "levels": ["intern", "bogus"], "title_keywords": "network\n\nwan\n"})
+    assert v["levels"] == ["intern"] and v["title_keywords"] == ["network", "wan"]
+    settings.save(path, v)
+    assert settings.load(path)["levels"] == ["intern"]
+    import pytest
+    with pytest.raises(ValueError):
+        settings.validate({**s, "entry_max_years": 5, "junior_max_years": 2})
+
+
+def test_live_progress_file(tmp_path):
+    s = FakeSession({"/jobs/1": GH_DETAIL, "/boards/spacex/jobs": GH_LIST})
+    import jobtracker.tracker as t
+    t.make_session = lambda: s
+    prog = tmp_path / "progress.json"
+    cfg = [{"name": "SpaceX", "type": "greenhouse", "slug": "spacex"},
+           {"name": "Broken", "type": "greenhouse", "slug": "nope"}]
+    tracker.run(SETTINGS, SEARCH, cfg, Store(tmp_path / "j.db"), progress_path=prog)
+    p = json.loads(prog.read_text())
+    assert p["running"] is False and p["finished"]
+    by = {c["name"]: c for c in p["companies"]}
+    assert by["SpaceX"]["state"] == "done" and by["SpaceX"]["listed"] > 0
+    assert by["Broken"]["state"] == "failed" and by["Broken"]["error"]
+
+
+def test_ignore_title_numbers():
+    from jobtracker import filters as F
+    t = "Infrastructure Engineer III - Network Services"
+    assert F.classify_title(t, SEARCH, "AT&T").signal == "senior"
+    assert F.classify_title(t, SEARCH, "JPMorgan Chase").signal == "neutral"
+    assert F.classify_title("Senior Network Engineer", SEARCH, "JPMorgan Chase").signal == "senior"

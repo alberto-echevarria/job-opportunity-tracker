@@ -3,30 +3,11 @@
 data_dir: data          # SQLite database lives here
 output_dir: output      # index.html + jobs.csv are written here after each run
 
-# A posting counts as entry-level when its required-experience figure is at or
-# below this number, or its title says junior / associate / I / II / new grad.
-max_required_years: 3
-
-# Keep postings that state no experience figure and no level in the title
-# (common for big-tech "Network Engineer" roles). They show as "unclear".
-include_unclear: true
+# What to search for (levels, keywords, companies on/off) lives in search.yaml,
+# created on first run. Edit it from the web app: python -m jobtracker serve -> Settings.
 
 # Tag postings that mention a security clearance so you can spot them.
 flag_clearance: true
-
-# Search terms for sources that search server-side (Workday, Amazon).
-# Greenhouse/Ashby/Lever download the whole board and filter locally.
-queries:
-  - network engineer
-  - network development engineer
-  - network deployment engineer
-  - network operations engineer
-  - datacenter network
-  - network automation
-
-# Search terms for browser sources (kept short: each one loads real pages).
-browser_queries:
-  - network engineer
 
 request_delay_seconds: 1.5
 
@@ -35,17 +16,9 @@ browser:
   headless: true
   max_detail_pages_per_company: 40   # new job pages opened per company per run
 
-title:
-  # Regexes that force a title in even without the word "network"
-  extra_include:
-    - "infrastructure engineer.*(datacenter|data center|edge)"
-  # Regexes that drop a title (e.g. uncomment to skip government-contract roles)
-  extra_exclude: []
-    # - "\\(government\\)"
-
 notify:
   only_dfw: false          # true = only alert for DFW or remote roles
-  include_unclear: true    # false = only alert for clearly entry-level roles
+  include_unclear: true    # false = don't alert for roles with no stated level
   email:
     enabled: false
     smtp_host: smtp.gmail.com

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..models import Job
+from ..progress import Progress
 
 
 class Source:
@@ -19,6 +20,10 @@ class Source:
         self.s = session
         self.settings = settings
         self.delay = float(settings.get("request_delay_seconds", 1.5))
+        self.tag = self.name
+
+    def search_bar(self) -> Progress:
+        return Progress(f"{self.tag}: searching", len(self.queries))
 
     @property
     def queries(self) -> list[str]:

@@ -15,6 +15,7 @@ class AmazonSource(Source):
     def list_jobs(self) -> list[Job]:
         out: dict[str, Job] = {}
         max_results = int(self.cfg.get("max_results_per_query", 300))
+        bar = self.search_bar()
         for q in self.queries:
             offset = 0
             while offset < max_results:
@@ -53,5 +54,7 @@ class AmazonSource(Source):
                 if not jobs or offset >= hits:
                     break
                 polite_sleep(self.delay)
+            bar.step(f"'{q}' ({len(out)} jobs so far)")
             polite_sleep(self.delay)
+        bar.done()
         return list(out.values())

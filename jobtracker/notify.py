@@ -25,10 +25,9 @@ def _tags(j: dict) -> str:
         t.append("DFW")
     if j.get("remote"):
         t.append("remote")
-    if j.get("level") == "unclear":
-        t.append("level unclear")
-    elif j.get("req_years") is not None:
-        t.append(f"{j['req_years']}+ yrs")
+    t.append(j.get("level") or "")
+    if j.get("req_years") is not None:
+        t.append(f"asks {j['req_years']}+ yrs")
     if j.get("clearance"):
         t.append("clearance")
     return ", ".join(t)
@@ -110,11 +109,11 @@ def notify(settings: dict, jobs: list[dict], errors: dict[str, str] | None = Non
     if ncfg.get("only_dfw"):
         jobs = [j for j in jobs if j.get("dfw") or j.get("remote")]
     if not ncfg.get("include_unclear", True):
-        jobs = [j for j in jobs if j.get("level") == "entry"]
+        jobs = [j for j in jobs if j.get("level") != "unclear"]
     if not jobs:
         return
-    jobs = sorted(jobs, key=lambda j: (not j.get("dfw"), j.get("level") != "entry", j["company"]))
-    subject = f"{len(jobs)} new entry-level network roles"
+    jobs = sorted(jobs, key=lambda j: (not j.get("dfw"), j.get("level") == "unclear", j["company"]))
+    subject = f"{len(jobs)} new network engineering roles"
     for name, fn in (("email", send_email), ("discord", send_discord), ("telegram", send_telegram)):
         c = ncfg.get(name) or {}
         if c.get("enabled"):

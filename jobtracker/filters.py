@@ -12,23 +12,11 @@ from dataclasses import dataclass
 
 # ---------------------------------------------------------------- titles
 
-NETWORK_WORDS = re.compile(
-    r"\b(network|networking|networks|noc|infiniband|backbone|peering|"
-    r"data ?center interconnect|wan|lan|sd-wan|routing|transport ip|ip transport)\b",
-    re.I,
-)
 ENGINEER_WORDS = re.compile(
     r"\b(engineer|engineering|developer|sre|reliability|administrator|specialist)\b",
     re.I,
 )
-ROLE_EXCLUDE = re.compile(
-    r"\b(sales|account (executive|manager)|recruit\w*|marketing|product manager|"
-    r"program manager|project manager|technical program|tpm|technician|intern|internship|"
-    r"co-?op|counsel|attorney|finance|accountant|hardware design|asic|silicon|"
-    r"physical design|rf design|analog|mechanical|electrical engineer|"
-    r"solutions? architect|customer success|support specialist|social network)\b",
-    re.I,
-)
+INTERN = re.compile(r"\b(intern|internship|co-?op|summer \d{4})\b", re.I)
 SENIOR = [
     re.compile(
         r"\b(senior|sr\.?|staff|principal|lead|leader|manager|mgr|director|head|vp|"
@@ -39,43 +27,114 @@ SENIOR = [
     re.compile(r"\b(engineer|engineering|ne|nd)\s*[-,]?\s*[3-9]\b", re.I),
     re.compile(r"\bl[5-9]\b|\blevel\s*[5-9]\b", re.I),
 ]
-JUNIOR = [
+ENTRY_TITLE = [
     re.compile(
-        r"\b(junior|jr\.?|associate|entry[- ]level|early[- ]career|new grad\w*|"
-        r"graduate|university grad|college|apprentice|rotational|"
-        r"development program|tdp|residency)\b",
+        r"\b(associate|entry[- ]level|early[- ]career|new grad\w*|graduate|university grad|"
+        r"college|apprentice|rotational|development program|tdp|residency)\b",
         re.I,
     ),
-    re.compile(r"\b(engineer|engineering|ne|nd)\s*[-,]?\s*(i|ii|1|2)\b", re.I),
-    re.compile(r"\b(i|ii)\s*[-,(]", re.I),
+    re.compile(r"\b(engineer|engineering|ne|nd)\s*[-,]?\s*(i|1)\b", re.I),
+    re.compile(r"\bi\s*[-,(]", re.I),
 ]
+JUNIOR_TITLE = [
+    re.compile(r"\b(junior|jr\.?)\b", re.I),
+    re.compile(r"\b(engineer|engineering|ne|nd)\s*[-,]?\s*(ii|2)\b", re.I),
+    re.compile(r"\bii\s*[-,(]", re.I),
+]
+
+
+def _phrase_re(words) -> re.Pattern | None:
+    words = [w.strip() for w in words if w and w.strip()]
+    if not words:
+        return None
+    return re.compile(r"\b(" + "|".join(re.escape(w) for w in words) + r")s?\b", re.I)
+
+
+class TitleRules:
+    """Compiled title rules from search settings (cached per settings dict)."""
+
+    def __init__(self, s: dict):
+        self.keywords = _phrase_re(s.get("title_keywords") or ["network"])
+        self.exclude = _phrase_re(s.get("title_exclude") or [])
+        self.force = _phrase_re(s.get("title_force_include") or [])
+
+
+_RULES_CACHE: dict[int, TitleRules] = {}
+
+
+def rules_for(s: dict) -> TitleRules:
+    key = hash(repr(sorted((k, repr(v)) for k, v in s.items() if k.startswith("title_"))))
+    if key not in _RULES_CACHE:
+        _RULES_CACHE.clear()
+        _RULES_CACHE[key] = TitleRules(s)
+    return _RULES_CACHE[key]
 
 
 @dataclass
 class TitleVerdict:
-    keep: bool
-    signal: str  # "junior" | "senior" | "neutral"
+    keep: bool     # relevant to the search at all
+    signal: str    # intern | entry | junior | senior | neutral
     reason: str = ""
 
 
-def classify_title(title: str, extra_include=(), extra_exclude=()) -> TitleVerdict:
+def classify_title(title: str, s: dict | None = None, company: str | None = None) -> TitleVerdict:
+    """Relevance + seniority signal from the title alone.
+
+    For companies listed in `ignore_title_numbers`, numbered levels (I, II, III, 2, 3…)
+    are ignored because they don't line up with the usual meaning (JPMorgan Chase's
+    "III" asks for ~3 years); the posting's stated years decide instead."""
+    from .settings import DEFAULTS
+
+    s = s or DEFAULTS
+    r = rules_for(s)
+    plain = bool(company and company in (s.get("ignore_title_numbers") or []))
     t = " ".join(title.split())
-    for pat in extra_exclude:
-        if re.search(pat, t, re.I):
-            return TitleVerdict(False, "neutral", f"excluded by pattern {pat!r}")
-    forced = any(re.search(p, t, re.I) for p in extra_include)
+    if r.exclude and r.exclude.search(t):
+        return TitleVerdict(False, "neutral", "excluded role type")
+    forced = bool(r.force and r.force.search(t))
     if not forced:
-        if not NETWORK_WORDS.search(t):
-            return TitleVerdict(False, "neutral", "not a network role")
+        if not (r.keywords and r.keywords.search(t)):
+            return TitleVerdict(False, "neutral", "no title keyword")
         if not ENGINEER_WORDS.search(t):
             return TitleVerdict(False, "neutral", "not an engineering role")
-    if ROLE_EXCLUDE.search(t):
-        return TitleVerdict(False, "neutral", "excluded role type")
-    if any(p.search(t) for p in SENIOR):
-        return TitleVerdict(False, "senior", "senior title")
-    if any(p.search(t) for p in JUNIOR):
+    if INTERN.search(t):
+        return TitleVerdict(True, "intern", "internship title")
+    words_only = slice(0, 1) if plain else slice(None)  # first pattern = words, rest = numbers
+    if any(p.search(t) for p in SENIOR[words_only]):
+        return TitleVerdict(True, "senior", "senior title")
+    if any(p.search(t) for p in ENTRY_TITLE[words_only]):
+        return TitleVerdict(True, "entry", "entry-level title")
+    if any(p.search(t) for p in JUNIOR_TITLE[words_only]):
         return TitleVerdict(True, "junior", "junior title")
     return TitleVerdict(True, "neutral", "")
+
+
+def title_needs_details(signal: str) -> bool:
+    """Intern and senior levels are decided by the title; others need the posting text."""
+    return signal in ("entry", "junior", "neutral")
+
+
+_ORDER = ["intern", "entry", "junior", "mid", "senior"]
+
+
+def band(signal: str, years: int | None, s: dict) -> str:
+    """Seniority level: intern | entry | junior | mid | senior | unclear."""
+    if signal in ("intern", "senior"):
+        return signal
+    by_years = None
+    if years is not None:
+        if years <= s["entry_max_years"]:
+            by_years = "entry"
+        elif years <= s["junior_max_years"]:
+            by_years = "junior"
+        elif years <= s["mid_max_years"]:
+            by_years = "mid"
+        else:
+            by_years = "senior"
+    by_title = signal if signal in ("entry", "junior") else None
+    if by_years and by_title:  # lean inclusive: the lower of the two
+        return min(by_years, by_title, key=_ORDER.index)
+    return by_years or by_title or "unclear"
 
 
 # ---------------------------------------------------------------- experience
@@ -137,19 +196,6 @@ def parse_required_years(text: str) -> tuple[int | None, str]:
         if best is not None:
             break
     return (best[0], best[1]) if best else (None, "")
-
-
-def decide_level(signal: str, years: int | None, max_years: int) -> tuple[str, str]:
-    """Return (level, reason). level: entry | unclear | excluded."""
-    if years is not None:
-        if years <= max_years:
-            return "entry", f"asks {years}+ yrs"
-        if signal == "junior":
-            return "entry", f"junior title (but text mentions {years}+ yrs)"
-        return "excluded", f"asks {years}+ yrs"
-    if signal == "junior":
-        return "entry", "junior title"
-    return "unclear", "no experience figure found"
 
 
 # ---------------------------------------------------------------- location

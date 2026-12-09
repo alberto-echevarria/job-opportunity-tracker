@@ -1,6 +1,6 @@
-# job-tracker
+# netjob-tracker
 
-Tracks [your desired position] openings (roles asking for 3 years of experience or less) at big tech and telecom companies. It reads each company's own careers site rather than LinkedIn or Indeed. It stores what it sees in SQLite, alerts you about new matches by email, Discord or Telegram, and keeps a filterable list you can open in a browser.
+Tracks network engineer openings, by default entry-level and junior roles (asking for 3 years of experience or less), at big tech and telecom companies. It reads each company's own careers site rather than LinkedIn or Indeed. It stores what it sees in SQLite, alerts you about new matches by email, Discord or Telegram, and keeps a filterable list you can open in a browser.
 
 ## How it works
 
@@ -13,13 +13,20 @@ Every company publishes jobs through an ATS (Applicant Tracking System), and eac
 | `amazon` | Amazon / AWS | amazon.jobs search JSON |
 | `browser` | Google, Meta, Apple, Microsoft, Tesla, Netflix, Oracle, Cisco, Verizon, T-Mobile, Nokia, Ericsson | Headless Chromium (Playwright) loads the public search page and job pages |
 
-For each new job the pipeline does this:
+For each listed job the tracker stores facts: the title, location, and the years of experience the posting asks for. It reads the required-qualifications section and keeps the lowest "N+ years" figure, so it errs toward including roles. Postings with intern or senior titles aren't opened, because the title already decides their level. The seniority level and whether a job matches are worked out from those facts when you view the list. That's why changing levels or keywords updates the list instantly, with no new scan.
 
-1. Title filter. The title must be a network engineering role. Senior, staff, principal, lead, manager, architect and level III+ titles are dropped, and so are sales, technician and intern roles. Titles with junior, associate, I, II or new-grad signals are marked as entry level straight away.
-2. Location. Clearly non-US postings are dropped. DFW (Dallas–Fort Worth) locations get a purple DFW tag and sort first in alerts.
-3. Experience. The tracker reads the required-qualifications section and takes the lowest "N+ years of experience" figure. A figure of `max_required_years` (default 3) or less marks the job as entry. A higher figure excludes it. If no figure is found, the job is marked unclear and kept, because many big-tech "Network Engineer" postings state no level.
+Levels (year ranges are editable):
 
-Jobs are only fetched in full the first time they're seen. Later runs only check that they're still listed. A job that disappears is marked closed.
+| Level | Rule |
+|---|---|
+| intern | intern, internship or co-op titles |
+| entry | new grad, associate or "I" titles, or asks for 0–1 years |
+| junior | junior or "II" titles, or asks for up to 3 years |
+| mid | asks for up to 6 years |
+| senior | senior, staff, principal, lead, manager or III+ titles, or more years |
+| unclear | no level in the title and no years stated (optional) |
+
+When the title and the years disagree (for example "Network Engineer II" asking for 5 years), the lower level wins.
 
 ## Setup (Ubuntu server or Mac)
 
@@ -29,7 +36,7 @@ cd ~/netjob-tracker
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python -m playwright install --with-deps chromium   # only needed for browser sources
-cp config.example.yaml config.yaml
+cp config.example.yaml config.yaml        # infrastructure + alerts; search.yaml is created on first run
 cp .env.example .env && chmod 600 .env             # fill in the alert secrets you use
 ```
 
@@ -37,7 +44,7 @@ Check every source once before the first real run:
 
 ```bash
 python -m jobtracker check                 # all companies
-python -m jobtracker check --company nokia # one company
+python -m jobtracker check --company nokia # one company (or the Test buttons in Settings)
 ```
 
 `OK` means jobs were listed. `EMPTY` or `FAIL` means that entry in `companies.yaml` needs fixing (see "Fixing a source"). Entries marked `verify` in that file weren't confirmed when this was written.
@@ -73,32 +80,41 @@ journalctl --user -u jobtracker -f    # logs
 
 Cron works too: `40 7,17 * * * cd ~/netjob-tracker && .venv/bin/python -m jobtracker run >> run.log 2>&1`
 
-## Browse and track applications
+## The web app: list, Refresh, keywords
 
 ```bash
-python -m jobtracker serve --host <tailscale-ip> --port 8088
+python -m jobtracker serve            # then open http://127.0.0.1:8088
 ```
 
-This page reads live from the database, and each row has a status menu (new, interested, applied, ignored) that saves as you change it. `deploy/jobtracker-web.service` keeps it running. The server has no login, so bind it to localhost or your Tailscale IP, never to a public address.
+- **Refresh** starts a scan and opens a live panel showing every company: waiting, searching, reading postings (with a progress bar), done (listed / relevant / new), or failed (with the error). The list below fills in as each company finishes.
+- **What I'm tracking** (on the same page) shows the seniority levels and keyword lists. Click a level to turn it on or off. Remove a keyword with ×, or type one and press Enter. Level and title-keyword changes update the list immediately. Search-term changes apply from the next Refresh.
+- **Settings** has the rest: year ranges, US only, companies on/off with a Test button, and an "Add a company" form.
+- Each row has a status menu (new, interested, applied, ignored) that saves as you change it.
+
+Everything you change is saved to `search.yaml`, which you can also edit by hand. The server has no login, so keep it on localhost or your Tailscale IP (`--host 100.x.y.z`).
 
 Terminal alternatives:
 
 ```bash
-python -m jobtracker list --entry-only
+python -m jobtracker run                  # scan with a live progress bar
+python -m jobtracker list                 # current matches with links
+python -m jobtracker list --level entry
 python -m jobtracker mark "AT&T:R-123456" applied --notes "referral from X"
 ```
 
-`output/jobs.csv` is rewritten after every run if you prefer a spreadsheet.
+`output/index.html` (a read-only snapshot) and `output/jobs.csv` are rebuilt after each company finishes.
 
 ## Tuning
 
-- `max_required_years`: raise it to 4 to catch roles that ask for "3–5 years", where recruiters are often flexible.
-- `include_unclear: false` shows only roles that are clearly entry level.
-- `notify.only_dfw: true` alerts only for DFW or remote roles while still tracking the whole US.
-- `title.extra_exclude: ["\\(government\\)"]` drops government-contract roles. Many of AT&T's network roles are government roles that require a security clearance, and they get a `clearance` tag.
-- To add search terms, edit `queries`. These affect Workday and Amazon, which search on their side.
+- To search more broadly, add title keywords in Settings (for example `cloud`, `infrastructure`, `sre`). Jobs already seen with those titles are read on the next run.
+- `notify.only_dfw: true` in `config.yaml` alerts only for DFW or remote roles while still tracking the whole US.
+- Some companies number their titles differently. JPMorgan Chase's "Engineer III" asks for about 3 years, so `ignore_title_numbers` in `search.yaml` makes the posting's stated years decide the level for the companies listed there (JPMorgan Chase by default).
+- To skip government-contract roles, add `(government)` to "Drop titles containing". Many of AT&T's network roles are government contracts, and roles that need a security clearance get a `clearance` tag.
 
 ## Adding a company or fixing a source
+
+The Settings page has an "Add a company" form that does this for you and tests the result. By hand, in `companies.yaml`:
+
 
 - Greenhouse / Ashby / Lever: open the company's job board. The slug is the name in the URL (`boards.greenhouse.io/<slug>`, `jobs.ashbyhq.com/<slug>`, `jobs.lever.co/<slug>`).
 - Workday: if the careers URL looks like `https://<tenant>.wd5.myworkdayjobs.com/<site>`, then `host` is `<tenant>.wd5.myworkdayjobs.com` and `site` is `<site>`.

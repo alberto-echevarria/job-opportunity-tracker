@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 from ..http import BROWSER_UA, polite_sleep
 from ..models import Job
+from ..progress import Progress
 from .base import Source
 
 COLLECT_JS = r"""
@@ -102,8 +103,10 @@ class BrowserSource(Source):
         pages = int(self.cfg.get("pages", 2)) if paged else 1
         start = int(self.cfg.get("page_start", 1))
         out: dict[str, Job] = {}
+        bar = Progress(f"{self.tag}: loading search pages", len(self.queries) * pages)
         for q in self.queries:
             for p in range(start, start + pages):
+                bar.step(f"'{q}' page {p} ({len(out)} jobs so far)")
                 url = tmpl.format(query=quote(q), page=p)
                 page = self._load(url)
                 if not paged:
@@ -137,6 +140,7 @@ class BrowserSource(Source):
                 if paged and len(out) == before:
                     break  # no new links on this page: stop paging
                 polite_sleep(self.delay)
+        bar.done()
         return list(out.values())
 
     def fetch_details(self, job: Job) -> Job:

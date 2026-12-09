@@ -9,7 +9,3 @@ logs/
 search.yaml
 *.lock
 .DS_Store
-logs/
-search.yaml
-*.lock
-.DS_Store

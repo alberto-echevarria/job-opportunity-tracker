@@ -1,10 +1,10 @@
 """CLI.
 
-  python -m jobtracker run            scrape all companies, store, alert on new matches, rebuild report
-  python -m jobtracker check          test each source without saving (use after editing companies.yaml)
+  python -m jobtracker run            scan all companies, store, alert on new matches, rebuild the page
+  python -m jobtracker serve          web app: job list, Settings page, Run now button
+  python -m jobtracker check          test each source without saving
   python -m jobtracker report         rebuild output/index.html and output/jobs.csv
-  python -m jobtracker serve          browse the list and mark applied/ignored in a browser
-  python -m jobtracker list           print current matches in the terminal
+  python -m jobtracker list           print current matches with links
   python -m jobtracker mark KEY applied
   python -m jobtracker test-notify    send a sample alert through every enabled channel
 """
@@ -18,14 +18,15 @@ from pathlib import Path
 
 import yaml
 
-from . import notify, report, tracker
+from . import notify, report, runlock, settings, tracker
 from .store import STATUSES, Store
+from .view import matches
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def load_env(path: Path) -> None:
-    """Minimal .env loader so secrets work under cron as well as systemd."""
+    """Minimal .env loader so secrets work under cron/launchd as well as systemd."""
     if not path.exists():
         return
     for line in path.read_text().splitlines():
@@ -36,20 +37,16 @@ def load_env(path: Path) -> None:
         os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
-def load_config(args) -> tuple[dict, list[dict]]:
-    cfg_path = Path(args.config)
-    if not cfg_path.exists():
-        cfg_path = ROOT / "config.example.yaml"
-        logging.warning("config.yaml not found, using config.example.yaml")
-    settings = yaml.safe_load(cfg_path.read_text()) or {}
-    companies = (yaml.safe_load(Path(args.companies).read_text()) or {}).get("companies", [])
-    return settings, companies
+def _abs(p: str | Path) -> Path:
+    p = Path(p)
+    return p if p.is_absolute() else ROOT / p
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="jobtracker", description="Entry-level network engineer job tracker")
+    p = argparse.ArgumentParser(prog="jobtracker", description="Network engineer job tracker")
     p.add_argument("--config", default=str(ROOT / "config.yaml"))
     p.add_argument("--companies", default=str(ROOT / "companies.yaml"))
+    p.add_argument("--search", help="search settings file (default: search.yaml next to config)")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -63,7 +60,7 @@ def main(argv=None) -> int:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8088)
     ls = sub.add_parser("list")
-    ls.add_argument("--entry-only", action="store_true")
+    ls.add_argument("--level", help="only this level (intern, entry, junior, mid, senior, unclear)")
     m = sub.add_parser("mark")
     m.add_argument("key")
     m.add_argument("status", choices=STATUSES)
@@ -74,46 +71,67 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     load_env(ROOT / ".env")
-    settings, companies = load_config(args)
-    data_dir = Path(settings.get("data_dir", "data"))
-    if not data_dir.is_absolute():
-        data_dir = ROOT / data_dir
+
+    cfg_path = Path(args.config)
+    if not cfg_path.exists():
+        logging.warning("%s not found, using config.example.yaml", cfg_path)
+        cfg_path = ROOT / "config.example.yaml"
+    config = yaml.safe_load(cfg_path.read_text()) or {}
+    companies_path = Path(args.companies)
+    companies = (yaml.safe_load(companies_path.read_text()) or {}).get("companies", [])
+    search_path = Path(args.search) if args.search else Path(args.config).resolve().parent / "search.yaml"
+    search = settings.load(search_path, legacy_config=config)
+
+    data_dir = _abs(config.get("data_dir", "data"))
+    out_dir = _abs(config.get("output_dir", "output"))
     db_path = data_dir / "jobs.db"
-    out_dir = Path(settings.get("output_dir", "output"))
-    if not out_dir.is_absolute():
-        out_dir = ROOT / out_dir
+    lock = data_dir / "run.lock"
 
     if args.cmd == "check":
-        for name, status, listed, hits, sample in tracker.check(settings, companies, args.company):
-            print(f"{name:<22} {status:<10} listed={listed:<5} title_matches={hits}")
+        for name, st, listed, hits, sample in tracker.check(config, search, companies, args.company):
+            print(f"{name:<22} {st:<10} listed={listed:<5} relevant_titles={hits}")
             for t in sample:
                 print(f"{'':<24}- {t}")
+        return 0
+
+    if args.cmd == "serve":
+        from .server import Ctx, serve
+        serve(Ctx(root=ROOT, db_path=db_path, progress_path=data_dir / "progress.json", search_path=search_path, companies_path=companies_path.resolve(),
+                  config=config, lock=lock, log_path=ROOT / "logs" / "run.log", config_path=cfg_path.resolve()),
+              args.host, args.port)
         return 0
 
     store = Store(db_path)
 
     if args.cmd == "run":
-        res = tracker.run(settings, companies, store, args.company)
-        path = report.build(store, out_dir)
-        logging.info("report: %s", path)
-        if res.errors:
-            logging.warning("failed sources: %s", ", ".join(res.errors))
-        if not args.no_notify:
-            notify.notify(settings, res.new_matches, res.errors)
-        print(f"{len(res.new_matches)} new matches alerted, {len(res.errors)} sources failed")
+        if not runlock.acquire(lock):
+            print(f"Another run is in progress (pid {runlock.running_pid(lock)}). Exiting.")
+            return 1
+        try:
+            res = tracker.run(config, search, companies, store, args.company,
+                              on_company_done=lambda: report.build(store, out_dir, search),
+                              progress_path=data_dir / "progress.json")
+            path = report.build(store, out_dir, search)
+            logging.info("results page: %s", path)
+            if res.errors:
+                logging.warning("failed sources: %s", ", ".join(res.errors))
+            if not args.no_notify:
+                notify.notify(config, res.new_matches, res.errors)
+            print(f"{len(res.new_matches)} new matches alerted, {len(res.errors)} sources failed")
+        finally:
+            runlock.release(lock)
         return 0
     if args.cmd == "report":
-        print(report.build(store, out_dir))
-        return 0
-    if args.cmd == "serve":
-        from .server import serve
-        serve(db_path, args.host, args.port)
+        print(report.build(store, out_dir, search))
         return 0
     if args.cmd == "list":
-        for j in store.matches(include_unclear=not args.entry_only):
+        for j in matches(store.all_rows(include_closed=False), search):
+            if args.level and j["level"] != args.level:
+                continue
             flag = "DFW " if j["dfw"] else "    "
-            yrs = f"{j['req_years']}+y" if j["req_years"] is not None else " ?  "
-            print(f"{flag}{yrs:<5} {j['status']:<10} {j['company']:<14} {j['title'][:60]:<60} {j['key']}")
+            yrs = f"{j['req_years']}+y" if j["req_years"] is not None else ""
+            print(f"{flag}{j['level']:<8}{yrs:<5}{j['status']:<11}{j['company']:<14}{j['title'][:58]:<58} {j['key']}")
+            print(f"{'':<42}{j['url']}")
         return 0
     if args.cmd == "mark":
         ok = store.set_status(args.key, args.status, args.notes)
@@ -121,9 +139,9 @@ def main(argv=None) -> int:
         return 0 if ok else 1
     if args.cmd == "test-notify":
         sample = [{"company": "Example", "title": "Network Engineer I (test alert)", "location": "Dallas, TX",
-                   "url": "https://example.com", "dfw": 1, "remote": 0, "level": "entry", "req_years": 2,
+                   "url": "https://example.com", "dfw": 1, "remote": 0, "level": "entry", "req_years": 1,
                    "clearance": 0}]
-        notify.notify(settings, sample)
+        notify.notify(config, sample)
         print("sent through every enabled channel (check logs for errors)")
         return 0
     return 1

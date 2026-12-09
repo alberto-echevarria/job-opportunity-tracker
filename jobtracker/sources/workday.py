@@ -25,6 +25,7 @@ class WorkdaySource(Source):
         out: dict[str, Job] = {}
         max_results = int(self.cfg.get("max_results_per_query", 200))
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        bar = self.search_bar()
         for q in self.queries:
             offset, total = 0, None
             while True:
@@ -58,7 +59,9 @@ class WorkdaySource(Source):
                 if not posts or offset >= total or offset >= max_results:
                     break
                 polite_sleep(self.delay)
+            bar.step(f"'{q}' ({len(out)} jobs so far)")
             polite_sleep(self.delay)
+        bar.done()
         return list(out.values())
 
     def fetch_details(self, job: Job) -> Job:

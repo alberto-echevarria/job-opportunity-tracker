@@ -1,39 +1,56 @@
 import pytest
 
 from jobtracker import filters as F
+from jobtracker import settings
+
+
+S = dict(settings.DEFAULTS)
 
 
 @pytest.mark.parametrize("title,keep,signal", [
     ("Network Engineer", True, "neutral"),
     ("Network Development Engineer", True, "neutral"),
-    ("Network Engineer I - Network Performance", True, "junior"),
-    ("Engineer I - Network Performance", True, "junior"),
+    ("Network Engineer I - Network Performance", True, "entry"),
+    ("Engineer I - Network Performance", True, "entry"),
     ("Network Engineer II (NE2) (Government)", True, "junior"),
-    ("Network Engineer (NE I) (Government)", True, "junior"),
-    ("Associate Network Engineer", True, "junior"),
-    ("Network Engineer, University Grad", True, "junior"),
+    ("Network Engineer (NE I) (Government)", True, "entry"),
+    ("Associate Network Engineer", True, "entry"),
+    ("Junior Network Engineer", True, "junior"),
+    ("Network Engineer, University Grad", True, "entry"),
     ("Production Network Engineer", True, "neutral"),
-    ("Senior Network Deployment Engineer", False, "senior"),
-    ("Sr. Network Engineer", False, "senior"),
-    ("Staff Network Engineer", False, "senior"),
-    ("Network Engineer (NE III) (Government)", False, "senior"),
-    ("Network Engineer 4", False, "senior"),
-    ("Engineer 3 - Network Engineering", False, "senior"),
-    ("Principal Network Architect", False, "neutral"),
+    ("Senior Network Deployment Engineer", True, "senior"),
+    ("Sr. Network Engineer", True, "senior"),
+    ("Network Engineer (NE III) (Government)", True, "senior"),
+    ("Network Engineer 4", True, "senior"),
+    ("Engineer 3 - Network Engineering", True, "senior"),
+    ("Network Engineer Intern (Summer 2027)", True, "intern"),
+    ("Comcast Network Engineer Co-op", True, "intern"),
     ("Network Sales Engineer", False, "neutral"),
     ("Data Center Technician - Network", False, "neutral"),
-    ("Network Engineer Intern (Summer 2027)", False, "neutral"),
     ("Software Engineer, Frontend", False, "neutral"),
     ("Accountant", False, "neutral"),
 ])
 def test_titles(title, keep, signal):
-    v = F.classify_title(title)
+    v = F.classify_title(title, S)
     assert (v.keep, v.signal) == (keep, signal), v.reason
 
 
-def test_extra_include_and_exclude():
-    assert F.classify_title("Infrastructure Engineer, Data Center", [r"infrastructure engineer.*data center"]).keep
-    assert not F.classify_title("Network Engineer (Government)", (), [r"\(government\)"]).keep
+def test_custom_keywords():
+    s = {**S, "title_keywords": ["cloud"], "title_exclude": ["support"]}
+    assert F.classify_title("Cloud Infrastructure Engineer", s).keep
+    assert not F.classify_title("Network Engineer", s).keep
+    assert not F.classify_title("Cloud Support Engineer", s).keep
+    assert F.classify_title("Infrastructure Engineer, Data Center", S).keep  # force-include default
+
+
+@pytest.mark.parametrize("signal,years,expected", [
+    ("neutral", 0, "entry"), ("neutral", 1, "entry"), ("neutral", 2, "junior"), ("neutral", 3, "junior"),
+    ("neutral", 5, "mid"), ("neutral", 8, "senior"), ("neutral", None, "unclear"),
+    ("entry", None, "entry"), ("junior", None, "junior"), ("junior", 5, "junior"), ("entry", 3, "entry"),
+    ("intern", None, "intern"), ("senior", 1, "senior"),
+])
+def test_band(signal, years, expected):
+    assert F.band(signal, years, S) == expected
 
 
 @pytest.mark.parametrize("text,years", [
@@ -49,14 +66,6 @@ def test_extra_include_and_exclude():
 ])
 def test_years(text, years):
     assert F.parse_required_years(text)[0] == years
-
-
-def test_decide_level():
-    assert F.decide_level("neutral", 3, 3)[0] == "entry"
-    assert F.decide_level("neutral", 5, 3)[0] == "excluded"
-    assert F.decide_level("junior", 5, 3)[0] == "entry"
-    assert F.decide_level("neutral", None, 3)[0] == "unclear"
-    assert F.decide_level("junior", None, 3)[0] == "entry"
 
 
 @pytest.mark.parametrize("loc,region", [

@@ -1,3 +1,6 @@
+"""SQLite storage. Rows hold *facts* about each posting (title, location, years
+required...). Seniority level and relevance are derived from those facts at view
+time (see view.py), so changing search settings never needs a rescan."""
 from __future__ import annotations
 
 import sqlite3
@@ -14,17 +17,17 @@ CREATE TABLE IF NOT EXISTS jobs (
   url TEXT,
   location TEXT,
   posted TEXT,
-  level TEXT,            -- entry | unclear | excluded
-  reason TEXT,
+  region TEXT DEFAULT '',        -- us | non_us | unknown
   req_years INTEGER,
   evidence TEXT,
   dfw INTEGER DEFAULT 0,
   remote INTEGER DEFAULT 0,
   clearance INTEGER DEFAULT 0,
+  details_done INTEGER DEFAULT 0, -- posting text was read
   first_seen TEXT,
   last_seen TEXT,
   active INTEGER DEFAULT 1,
-  status TEXT DEFAULT 'new',   -- new | interested | applied | ignored
+  status TEXT DEFAULT 'new',      -- new | interested | applied | ignored
   notes TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS jobs_company ON jobs(company);
@@ -44,9 +47,25 @@ def now() -> str:
 class Store:
     def __init__(self, path: str | Path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(path))
+        self.db = sqlite3.connect(str(path), timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Upgrade a v0.1 database (which stored include/exclude decisions)."""
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}
+        if "details_done" in cols:
+            return
+        self.db.execute("ALTER TABLE jobs ADD COLUMN region TEXT DEFAULT ''")
+        self.db.execute("ALTER TABLE jobs ADD COLUMN details_done INTEGER DEFAULT 0")
+        if "level" in cols:
+            self.db.execute(
+                "UPDATE jobs SET details_done=1 WHERE level IN ('entry','unclear') "
+                "OR reason LIKE 'asks%' OR reason LIKE 'junior title%'"
+            )
+            self.db.execute("UPDATE jobs SET region='non_us' WHERE reason='outside US'")
+        self.db.commit()
 
     def has_company(self, company: str) -> bool:
         return self.db.execute("SELECT 1 FROM jobs WHERE company=? LIMIT 1", (company,)).fetchone() is not None
@@ -57,16 +76,24 @@ class Store:
     def touch(self, key: str) -> None:
         self.db.execute("UPDATE jobs SET last_seen=?, active=1 WHERE key=?", (now(), key))
 
-    def insert(self, job: Job, level: str, reason: str, years=None, evidence="",
-               dfw=False, remote=False, clearance=False) -> None:
+    def insert(self, job: Job, region: str = "", dfw: bool = False, remote: bool = False) -> None:
         t = now()
         self.db.execute(
             """INSERT OR REPLACE INTO jobs
-               (key, company, title, url, location, posted, level, reason, req_years, evidence,
-                dfw, remote, clearance, first_seen, last_seen, active, status)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,'new')""",
-            (job.key, job.company, job.title, job.url, job.location[:300], job.posted, level, reason,
-             years, evidence[:300], int(dfw), int(remote), int(clearance), t, t),
+               (key, company, title, url, location, posted, region, dfw, remote,
+                first_seen, last_seen, active, status, details_done)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,1,'new',0)""",
+            (job.key, job.company, job.title, job.url, job.location[:300], job.posted, region,
+             int(dfw), int(remote), t, t),
+        )
+
+    def save_details(self, job: Job, years, evidence: str, region: str, dfw: bool, remote: bool,
+                     clearance: bool) -> None:
+        self.db.execute(
+            """UPDATE jobs SET req_years=?, evidence=?, region=?, dfw=?, remote=?, clearance=?,
+               location=?, url=?, details_done=1 WHERE key=?""",
+            (years, (evidence or "")[:300], region, int(dfw), int(remote), int(clearance),
+             job.location[:300], job.url, job.key),
         )
 
     def mark_closed(self, company: str, seen_keys: set[str]) -> int:
@@ -91,13 +118,9 @@ class Store:
             (now(), company, int(ok), listed, new_matches, error[:500]),
         )
 
-    def matches(self, include_unclear=True, include_closed=False):
-        levels = ("entry", "unclear") if include_unclear else ("entry",)
-        q = f"SELECT * FROM jobs WHERE level IN ({','.join('?' * len(levels))})"
-        if not include_closed:
-            q += " AND active=1"
-        q += " ORDER BY first_seen DESC, company"
-        return [dict(r) for r in self.db.execute(q, levels).fetchall()]
+    def all_rows(self, include_closed: bool = True) -> list[dict]:
+        q = "SELECT * FROM jobs" + ("" if include_closed else " WHERE active=1")
+        return [dict(r) for r in self.db.execute(q + " ORDER BY first_seen DESC, company").fetchall()]
 
     def last_runs(self):
         q = """SELECT r.* FROM runs r JOIN (SELECT company, MAX(id) AS id FROM runs GROUP BY company) m
