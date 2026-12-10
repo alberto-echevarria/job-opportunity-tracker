@@ -185,8 +185,16 @@ async function reloadData(){ D = {...D, ...(await (await fetch('api/jobs')).json
 document.addEventListener('change', async e => {
   const k = e.target.dataset && e.target.dataset.key;
   if (!k) return render();
-  const r = await fetch('api/status', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key: k, status: e.target.value})});
-  if (r.ok) { D.jobs.find(j => j.key === k).status = e.target.value; render(); } else alert('Could not save status');
+  const job = D.jobs.find(j => j.key === k), value = e.target.value;
+  e.target.closest('tr').className = `st-${value} ${job.active ? '' : 'closed'}`;  // color right away
+  try {
+    const r = await fetch('api/status', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key: k, status: value})});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+    job.status = value;
+  } catch (err) {
+    alert('Could not save status: ' + err.message);
+  }
+  render();  // re-draws with the saved status (or the previous one if saving failed)
 });
 $('q').addEventListener('input', render);
 document.querySelectorAll('th[data-k]').forEach(th => th.onclick = () => { sortDir = sortK === th.dataset.k ? -sortDir : 1; sortK = th.dataset.k; render(); });

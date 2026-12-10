@@ -223,3 +223,17 @@ def test_new_statuses_and_migration(tmp_path):
 def test_company_dropdown_gets_all_companies():
     html = render_html([], [], SEARCH, ["Zeta Corp", "Acme"])
     assert '"companies": ["Zeta Corp", "Acme"]' in html
+
+
+def test_open_store_does_not_lock_others(tmp_path):
+    """Regression: opening a Store used to leave a write transaction open, so the
+    web server's status updates (a second connection) hung and failed."""
+    from jobtracker.models import Job
+    a = Store(tmp_path / "j.db")
+    a.insert(Job("Meta", "1", "Network Engineer", "https://m/1", "Menlo Park, CA"), "us")
+    a.commit()
+    b = Store(tmp_path / "j.db")  # stays open, like a page load in another thread
+    c = Store(tmp_path / "j.db")
+    c.db.execute("PRAGMA busy_timeout = 500")
+    assert c.set_status("Meta:1", "rejected")
+    assert b.get("Meta:1")["status"] == "rejected"

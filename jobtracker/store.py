@@ -51,9 +51,11 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         self._migrate()
-        # v0.3 had an "ignored" status; it is now "not_a_fit" (Not a good match)
-        if self.db.execute("UPDATE jobs SET status='not_a_fit' WHERE status='ignored'").rowcount:
-            self.db.commit()
+        # v0.3 had an "ignored" status; it is now "not_a_fit" (Not a good match).
+        # Always commit: in Python's sqlite3 even a 0-row UPDATE opens a write
+        # transaction, and leaving it open locks the database for other connections.
+        self.db.execute("UPDATE jobs SET status='not_a_fit' WHERE status='ignored'")
+        self.db.commit()
 
     def _migrate(self) -> None:
         """Upgrade a v0.1 database (which stored include/exclude decisions)."""
@@ -132,3 +134,6 @@ class Store:
 
     def commit(self) -> None:
         self.db.commit()
+
+    def close(self) -> None:
+        self.db.close()

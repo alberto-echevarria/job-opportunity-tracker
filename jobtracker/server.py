@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -119,7 +120,11 @@ def serve(ctx: Ctx, host: str, port: int) -> None:
             path = self.path.split("?")[0]
             if path in ("/", "/index.html"):
                 st, s = Store(ctx.db_path), self._search()
-                return self._html(render_html(matches(st.all_rows(), s), st.last_runs(), s, tracked_names(ctx, s)))
+                try:
+                    html = render_html(matches(st.all_rows(), s), st.last_runs(), s, tracked_names(ctx, s))
+                finally:
+                    st.close()
+                return self._html(html)
             if path == "/settings":
                 return self._html(SETTINGS_PAGE)
             if path == "/api/settings":
@@ -132,17 +137,25 @@ def serve(ctx: Ctx, host: str, port: int) -> None:
                 return self._json(200, run_state(ctx))
             if path == "/api/jobs":
                 st, s = Store(ctx.db_path), self._search()
-                return self._json(200, {"jobs": matches(st.all_rows(), s), "runs": st.last_runs(),
-                                        "companies": tracked_names(ctx, s),
-                                        "levels": s["levels"], "include_unclear": s["include_unclear"]})
+                try:
+                    data = {"jobs": matches(st.all_rows(), s), "runs": st.last_runs(),
+                            "companies": tracked_names(ctx, s),
+                            "levels": s["levels"], "include_unclear": s["include_unclear"]}
+                finally:
+                    st.close()
+                return self._json(200, data)
             self.send_error(404)
 
         def do_POST(self):
             try:
                 data = self._body()
                 if self.path == "/api/status":
-                    ok = Store(ctx.db_path).set_status(data["key"], data["status"], data.get("notes"))
-                    return self._json(200 if ok else 400, {"ok": ok})
+                    st = Store(ctx.db_path)
+                    try:
+                        ok = st.set_status(data["key"], data["status"], data.get("notes"))
+                    finally:
+                        st.close()
+                    return self._json(200 if ok else 400, {"ok": ok, "error": "" if ok else "unknown job"})
                 if self.path == "/api/settings":
                     current = settings.load(ctx.search_path)
                     settings.save(ctx.search_path, settings.validate({**current, **data}))
@@ -170,6 +183,8 @@ def serve(ctx: Ctx, host: str, port: int) -> None:
                     return self._json(202, {"ok": True})
             except (ValueError, KeyError, re.error) as e:
                 return self._json(400, {"error": str(e)})
+            except sqlite3.Error as e:  # e.g. database busy during a scan: report it instead of dropping the request
+                return self._json(503, {"error": f"database busy, try again ({e})"})
             self.send_error(404)
 
         def log_message(self, *args):
