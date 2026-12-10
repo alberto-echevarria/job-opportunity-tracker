@@ -19,9 +19,9 @@ def write_csv(rows: list[dict], path: Path) -> None:
         w.writerows(rows)
 
 
-def render_html(rows: list[dict], runs: list[dict], search: dict) -> str:
+def render_html(rows: list[dict], runs: list[dict], search: dict, companies: list[str] | None = None) -> str:
     payload = json.dumps({
-        "jobs": rows, "runs": runs, "levels": search["levels"],
+        "jobs": rows, "runs": runs, "levels": search["levels"], "companies": companies or [],
         "include_unclear": search["include_unclear"],
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M"),
     })
@@ -29,19 +29,19 @@ def render_html(rows: list[dict], runs: list[dict], search: dict) -> str:
     return TEMPLATE.replace("__DATA__", payload)
 
 
-def build(store: Store, out_dir: Path, search: dict) -> Path:
+def build(store: Store, out_dir: Path, search: dict, companies: list[str] | None = None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     rows = matches(store.all_rows(), search)
     write_csv(rows, out_dir / "jobs.csv")
     path = out_dir / "index.html"
-    path.write_text(render_html(rows, store.last_runs(), search), encoding="utf-8")
+    path.write_text(render_html(rows, store.last_runs(), search, companies), encoding="utf-8")
     return path
 
 
 TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Network engineer roles</title>
+<title>Job Opportunity Tracker</title>
 <style>
 :root{--bg:#f7f7f5;--card:#fff;--ink:#1c1c1a;--mute:#6b6b66;--line:#e4e4df;--accent:#1f5eff;--good:#0f7b4a;--warn:#9a6700;--bad:#b3261e;--dfw:#7a2ff0}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
@@ -87,10 +87,13 @@ a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .tag.intern,.tag.entry,.tag.junior{color:var(--good);border-color:#bfe3d1;background:#effaf4}.tag.mid,.tag.senior{color:#8a3b12;border-color:#f3cdb5;background:#fff4ec}.tag.unclear{color:var(--warn);border-color:#f0dca8;background:#fffaeb}
 .tag.dfw{color:var(--dfw);border-color:#dccbfb;background:#f6f0ff}.tag.new{color:#fff;background:var(--accent);border-color:var(--accent)}
 .ev{color:var(--mute);font-size:12px;margin-top:4px;max-width:420px}
+tr.st-applied td{background:#eef8f1}tr.st-applied td:first-child{box-shadow:inset 4px 0 0 #2f9e5f}
+tr.st-rejected td,tr.st-not_a_fit td{background:#fcf0ef}tr.st-rejected td:first-child,tr.st-not_a_fit td:first-child{box-shadow:inset 4px 0 0 #d0453a}
+tr.st-applied select{border-color:#9fd4b4}tr.st-rejected select,tr.st-not_a_fit select{border-color:#ecb4ae}
 details.runs{margin-top:28px;color:var(--mute)}details.runs table{margin-top:10px}.fail{color:var(--bad)}
 .empty{padding:40px;text-align:center;color:var(--mute)}
 </style></head><body>
-<header><div class="top"><h1>Network engineer roles</h1><nav id="nav"></nav></div><div class="sub" id="sub"></div></header>
+<header><div class="top"><h1>Job Opportunity Tracker</h1><nav id="nav"></nav></div><div class="sub" id="sub"></div></header>
 
 <section class="panel" id="scan" hidden>
   <h2><span id="scanTitle">Scanning…</span><span><span class="hint" id="scanTime"></span> <button class="btn" id="scanClose" hidden>Close</button></span></h2>
@@ -112,7 +115,7 @@ details.runs{margin-top:28px;color:var(--mute)}details.runs table{margin-top:10p
   <input type="search" id="q" placeholder="Search title, company, location">
   <select id="company"><option value="">All companies</option></select>
   <select id="level"><option value="">All selected levels</option></select>
-  <select id="status"><option value="">Any status</option><option>new</option><option>interested</option><option>applied</option><option>ignored</option><option value="!ignored">Hide ignored</option></select>
+  <select id="status"></select>
   <label class="chk"><input type="checkbox" id="dfw"> DFW / remote</label>
   <label class="chk"><input type="checkbox" id="closed"> Show closed</label>
 </div>
@@ -129,14 +132,21 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cap = s => s[0].toUpperCase() + s.slice(1);
 const LV = ['intern','entry','junior','mid','senior','unclear'];
+const STATUS = [['new','New'], ['interested','Interested'], ['applied','Applied'], ['rejected','Rejected'], ['not_a_fit','Not a good match']];
+const CLOSED_OUT = ['rejected', 'not_a_fit'];
+$('status').innerHTML = '<option value="">Any status</option>' + STATUS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('') +
+  '<option value="!closed">Hide rejected & not a good match</option>';
 let sortK = 'first_seen', sortDir = -1;
 const days = s => s ? (Date.now() - Date.parse(s)) / 864e5 : 999;
 
 // ---------------------------------------------------------------- list
 function fillSelects(){
   const co = $('company').value, lv = $('level').value;
-  $('company').innerHTML = '<option value="">All companies</option>' +
-    [...new Set(D.jobs.map(j => j.company))].sort().map(c => `<option>${esc(c)}</option>`).join('');
+  const counts = {};
+  D.jobs.forEach(j => { if (j.active) counts[j.company] = (counts[j.company] || 0) + 1; });
+  const names = [...new Set([...(D.companies || []), ...D.jobs.map(j => j.company)])].sort((a, b) => a.localeCompare(b));
+  $('company').innerHTML = `<option value="">All companies (${names.length})</option>` +
+    names.map(c => `<option value="${esc(c)}">${esc(c)} (${counts[c] || 0})</option>`).join('');
   const shown = LV.filter(l => D.levels.includes(l) || (l === 'unclear' && D.include_unclear));
   $('level').innerHTML = '<option value="">All selected levels</option>' + shown.map(l => `<option value="${l}">${cap(l)} only</option>`).join('');
   $('company').value = co; if (shown.includes(lv)) $('level').value = lv;
@@ -147,7 +157,7 @@ function render(){
   let rows = D.jobs.filter(j =>
     (!q || `${j.title} ${j.company} ${j.location}`.toLowerCase().includes(q)) &&
     (!co || j.company === co) && (!lv || j.level === lv) &&
-    (!st || (st === '!ignored' ? j.status !== 'ignored' : j.status === st)) &&
+    (!st || (st === '!closed' ? !CLOSED_OUT.includes(j.status) : j.status === st)) &&
     (!$('dfw').checked || j.dfw || j.remote) && ($('closed').checked || j.active));
   rows.sort((a, b) => { const x = a[sortK] ?? '', y = b[sortK] ?? ''; return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
   $('rows').innerHTML = rows.map(j => {
@@ -157,8 +167,8 @@ function render(){
       j.dfw ? '<span class="tag dfw">DFW</span>' : '', j.remote ? '<span class="tag">remote</span>' : '',
       j.clearance ? '<span class="tag">clearance</span>' : ''].join('');
     const sel = `<select data-key="${esc(j.key)}" ${live ? '' : 'disabled'}>` +
-      ['new','interested','applied','ignored'].map(s => `<option ${s === j.status ? 'selected' : ''}>${s}</option>`).join('') + '</select>';
-    return `<tr class="${j.active ? '' : 'closed'}"><td>${j.first_seen ? new Date(j.first_seen).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) : ''}</td><td>${esc(j.company)}</td>
+      STATUS.map(([v, label]) => `<option value="${v}" ${v === j.status ? 'selected' : ''}>${label}</option>`).join('') + '</select>';
+    return `<tr class="st-${esc(j.status)} ${j.active ? '' : 'closed'}"><td>${j.first_seen ? new Date(j.first_seen).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) : ''}</td><td>${esc(j.company)}</td>
       <td><a class="title" href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a>${j.evidence ? `<div class="ev">“${esc(j.evidence)}”</div>` : ''}</td>
       <td class="loc">${esc(j.location)}</td><td>${tags}</td><td>${sel}</td></tr>`;
   }).join('');
@@ -166,7 +176,8 @@ function render(){
   const act = D.jobs.filter(j => j.active);
   $('stats').innerHTML = `<div><b>${act.length}</b>open matches</div><div><b>${act.filter(j => j.level !== 'unclear').length}</b>with a known level</div>
     <div><b>${act.filter(j => j.dfw).length}</b>in DFW</div><div><b>${act.filter(j => days(j.first_seen) < 3).length}</b>new in 3 days</div>
-    <div><b>${D.jobs.filter(j => j.status === 'applied').length}</b>applied</div>`;
+    <div><b>${D.jobs.filter(j => j.status === 'applied').length}</b>applied</div>
+    <div><b>${D.jobs.filter(j => CLOSED_OUT.includes(j.status)).length}</b>rejected / not a fit</div>`;
   $('runs').innerHTML = D.runs.map(r => `<tr><td>${esc(r.company)}</td><td>${r.at ? new Date(r.at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : ''}</td><td>${r.listed}</td>
     <td class="${r.ok ? '' : 'fail'}">${r.ok ? (r.listed ? 'ok' : 'ok but 0 jobs, check config') : esc(r.error)}</td></tr>`).join('');
 }

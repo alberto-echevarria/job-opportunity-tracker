@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   first_seen TEXT,
   last_seen TEXT,
   active INTEGER DEFAULT 1,
-  status TEXT DEFAULT 'new',      -- new | interested | applied | ignored
+  status TEXT DEFAULT 'new',      -- new | interested | applied | rejected | not_a_fit
   notes TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS jobs_company ON jobs(company);
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 """
 
-STATUSES = ("new", "interested", "applied", "ignored")
+STATUSES = ("new", "interested", "applied", "rejected", "not_a_fit")
 
 
 def now() -> str:
@@ -51,6 +51,9 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         self._migrate()
+        # v0.3 had an "ignored" status; it is now "not_a_fit" (Not a good match)
+        if self.db.execute("UPDATE jobs SET status='not_a_fit' WHERE status='ignored'").rowcount:
+            self.db.commit()
 
     def _migrate(self) -> None:
         """Upgrade a v0.1 database (which stored include/exclude decisions)."""

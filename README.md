@@ -1,6 +1,6 @@
-# netjob-tracker
+# Job Opportunity Tracker
 
-Tracks network engineer openings, by default entry-level and junior roles (asking for 3 years of experience or less), at big tech and telecom companies. It reads each company's own careers site rather than LinkedIn or Indeed. It stores what it sees in SQLite, alerts you about new matches by email, Discord or Telegram, and keeps a filterable list you can open in a browser.
+Tracks network engineer openings, by default entry-level and junior roles (asking for 3 years of experience or less), at big tech, telecom, defense and finance companies. It reads each company's own careers site rather than LinkedIn or Indeed. It stores what it sees in SQLite, alerts you about new matches by email, Discord or Telegram, and keeps a filterable list you can open in a browser.
 
 ## How it works
 
@@ -89,7 +89,7 @@ python -m jobtracker serve            # then open http://127.0.0.1:8088
 - **Refresh** starts a scan and opens a live panel showing every company: waiting, searching, reading postings (with a progress bar), done (listed / relevant / new), or failed (with the error). The list below fills in as each company finishes.
 - **What I'm tracking** (on the same page) shows the seniority levels and keyword lists. Click a level to turn it on or off. Remove a keyword with ×, or type one and press Enter. Level and title-keyword changes update the list immediately. Search-term changes apply from the next Refresh.
 - **Settings** has the rest: year ranges, US only, companies on/off with a Test button, and an "Add a company" form.
-- Each row has a status menu (new, interested, applied, ignored) that saves as you change it.
+- Each row has a status menu (New, Interested, Applied, Rejected, Not a good match) that saves as you change it. Applied rows turn pale green, and Rejected or Not a good match rows turn pale red.
 
 Everything you change is saved to `search.yaml`, which you can also edit by hand. The server has no login, so keep it on localhost or your Tailscale IP (`--host 100.x.y.z`).
 

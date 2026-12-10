@@ -48,6 +48,11 @@ def _companies(ctx: Ctx) -> list[dict]:
     return (yaml.safe_load(ctx.companies_path.read_text()) or {}).get("companies", [])
 
 
+def tracked_names(ctx: Ctx, s: dict) -> list[str]:
+    off = set(s.get("disabled_companies") or [])
+    return [c["name"] for c in _companies(ctx) if c.get("enabled", True) is not False and c["name"] not in off]
+
+
 def run_state(ctx: Ctx) -> dict:
     """Is a run going, and the live per-company progress (or the last run's result)."""
     try:
@@ -114,7 +119,7 @@ def serve(ctx: Ctx, host: str, port: int) -> None:
             path = self.path.split("?")[0]
             if path in ("/", "/index.html"):
                 st, s = Store(ctx.db_path), self._search()
-                return self._html(render_html(matches(st.all_rows(), s), st.last_runs(), s))
+                return self._html(render_html(matches(st.all_rows(), s), st.last_runs(), s, tracked_names(ctx, s)))
             if path == "/settings":
                 return self._html(SETTINGS_PAGE)
             if path == "/api/settings":
@@ -128,6 +133,7 @@ def serve(ctx: Ctx, host: str, port: int) -> None:
             if path == "/api/jobs":
                 st, s = Store(ctx.db_path), self._search()
                 return self._json(200, {"jobs": matches(st.all_rows(), s), "runs": st.last_runs(),
+                                        "companies": tracked_names(ctx, s),
                                         "levels": s["levels"], "include_unclear": s["include_unclear"]})
             self.send_error(404)
 

@@ -43,7 +43,7 @@ def _abs(p: str | Path) -> Path:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="jobtracker", description="Network engineer job tracker")
+    p = argparse.ArgumentParser(prog="jobtracker", description="Job Opportunity Tracker")
     p.add_argument("--config", default=str(ROOT / "config.yaml"))
     p.add_argument("--companies", default=str(ROOT / "companies.yaml"))
     p.add_argument("--search", help="search settings file (default: search.yaml next to config)")
@@ -82,6 +82,8 @@ def main(argv=None) -> int:
     search_path = Path(args.search) if args.search else Path(args.config).resolve().parent / "search.yaml"
     search = settings.load(search_path, legacy_config=config)
 
+    off = set(search.get("disabled_companies") or [])
+    names = [c["name"] for c in companies if c.get("enabled", True) is not False and c["name"] not in off]
     data_dir = _abs(config.get("data_dir", "data"))
     out_dir = _abs(config.get("output_dir", "output"))
     db_path = data_dir / "jobs.db"
@@ -109,9 +111,9 @@ def main(argv=None) -> int:
             return 1
         try:
             res = tracker.run(config, search, companies, store, args.company,
-                              on_company_done=lambda: report.build(store, out_dir, search),
+                              on_company_done=lambda: report.build(store, out_dir, search, names),
                               progress_path=data_dir / "progress.json")
-            path = report.build(store, out_dir, search)
+            path = report.build(store, out_dir, search, names)
             logging.info("results page: %s", path)
             if res.errors:
                 logging.warning("failed sources: %s", ", ".join(res.errors))
@@ -122,7 +124,7 @@ def main(argv=None) -> int:
             runlock.release(lock)
         return 0
     if args.cmd == "report":
-        print(report.build(store, out_dir, search))
+        print(report.build(store, out_dir, search, names))
         return 0
     if args.cmd == "list":
         for j in matches(store.all_rows(include_closed=False), search):

@@ -201,3 +201,25 @@ def test_ignore_title_numbers():
     assert F.classify_title(t, SEARCH, "AT&T").signal == "senior"
     assert F.classify_title(t, SEARCH, "JPMorgan Chase").signal == "neutral"
     assert F.classify_title("Senior Network Engineer", SEARCH, "JPMorgan Chase").signal == "senior"
+
+
+def test_new_statuses_and_migration(tmp_path):
+    import sqlite3
+    from jobtracker.models import Job
+    st = Store(tmp_path / "j.db")
+    st.insert(Job("Meta", "1", "Network Engineer", "https://m/1", "Menlo Park, CA"), "us")
+    st.commit()
+    st.db.execute("UPDATE jobs SET status='ignored'")  # a v0.3 status
+    st.commit()
+    st = Store(tmp_path / "j.db")
+    assert st.get("Meta:1")["status"] == "not_a_fit"
+    for s in ("rejected", "applied", "not_a_fit"):
+        assert st.set_status("Meta:1", s)
+    import pytest
+    with pytest.raises(ValueError):
+        st.set_status("Meta:1", "ignored")
+
+
+def test_company_dropdown_gets_all_companies():
+    html = render_html([], [], SEARCH, ["Zeta Corp", "Acme"])
+    assert '"companies": ["Zeta Corp", "Acme"]' in html
