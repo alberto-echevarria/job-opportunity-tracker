@@ -32,18 +32,30 @@ from ..progress import Progress
 from .base import Source
 
 COLLECT_JS = r"""
-() => Array.from(document.querySelectorAll('a[href]')).map(a => {
-  const card = a.closest('li, article, [role="listitem"], [role="row"], tr, '
-    + '[class*="card" i], [class*="result" i], [class*="job" i]') || a.parentElement;
-  const h = card ? card.querySelector('h1,h2,h3,h4,[role="heading"]') : null;
-  return {
-    href: a.href,
-    text: (a.innerText || '').trim(),
-    aria: (a.getAttribute('aria-label') || a.getAttribute('title') || '').trim(),
-    heading: h ? h.innerText.trim() : '',
-    card: card ? card.innerText.trim().slice(0, 500) : ''
-  };
-})
+([src, flags]) => {
+  // For every job link, find its "card": walk up from the link while the box still
+  // contains no *other* job's link. Read the title from the link, its aria-label, or
+  // the card's heading / "title" element (Oracle uses an empty overlay link).
+  const re = new RegExp(src, flags);
+  const base = h => h.split(/[?#]/)[0];
+  const jobLinks = [...document.querySelectorAll('a[href]')].filter(a => re.test(a.href));
+  return jobLinks.map(a => {
+    let card = a, up = a.parentElement;
+    for (let i = 0; i < 8 && up && up !== document.body; i++, up = up.parentElement) {
+      const others = [...up.querySelectorAll('a[href]')].some(x => re.test(x.href) && base(x.href) !== base(a.href));
+      if (others) break;
+      card = up;
+    }
+    const h = card.querySelector('h1,h2,h3,h4,[role="heading"],[class*="title" i]');
+    return {
+      href: a.href,
+      text: (a.innerText || '').trim(),
+      aria: (a.getAttribute('aria-label') || a.getAttribute('title') || '').trim(),
+      heading: h ? (h.innerText || '').trim() : '',
+      card: (card.innerText || '').trim().slice(0, 500)
+    };
+  });
+}
 """
 
 GENERIC = {"learn more", "apply", "apply now", "view job", "see details", "details", "more", "read more"}
@@ -157,6 +169,7 @@ class BrowserSource(Source):
         start = int(self.cfg.get("page_start", 1))
         out: dict[str, Job] = {}
         first_failure = ""
+        linked = 0
         bar = Progress(f"{self.tag}: loading search pages", len(self.queries) * pages)
         for q in self.queries:
             for p in range(start, start + pages):
@@ -169,19 +182,24 @@ class BrowserSource(Source):
                         page.mouse.wheel(0, 4000)
                         page.wait_for_timeout(900)
                 before = len(out)
-                for item in page.evaluate(COLLECT_JS):
+                for item in page.evaluate(COLLECT_JS, list(_js_regex(self.cfg["link_pattern"]))):
                     href = item.get("href") or ""
                     m = pattern.search(href)
                     if not m:
                         continue
+                    linked += 1
                     sid = _job_id(href, m)
                     title = _pick_title(item)
                     if not title:
                         continue
                     card = " ".join((item.get("card") or "").split())
-                    for noise in (" ".join((item.get("text") or "").split()), self.name):
-                        if noise:
-                            card = card.replace(noise, " ")
+                    anchor = " ".join((item.get("text") or "").split())
+                    # drop link wording like "Learn more" / icon names, but not a link that
+                    # wraps the whole card (Meta) - that text holds the location
+                    if anchor and not _usable(clean_title(anchor)):
+                        card = card.replace(anchor, " ")
+                    if self.name:
+                        card = card.replace(self.name, " ")
                     loc = clean_location(card, title)
                     if sid not in out or len(title) > len(out[sid].title):
                         out[sid] = Job(
@@ -194,9 +212,10 @@ class BrowserSource(Source):
                 if not out and not first_failure:
                     title = (page.title() or "").strip()[:80]
                     shot = self._save_debug(page)
-                    first_failure = (f"no job links matching {self.cfg['link_pattern']!r} on {url} "
-                                     f"(HTTP {self._status}, page title: {title!r})"
-                                     + (f"; screenshot: {shot}" if shot else ""))
+                    what = (f"found {linked} job links but could not read their titles" if linked else
+                            f"no job links matching {self.cfg['link_pattern']!r}")
+                    first_failure = (f"{what} (HTTP {self._status}, page title: {title!r})"
+                                     + (f"; screenshot: {shot}" if shot else "") + f"; url: {url}")
                 if paged and len(out) == before:
                     break  # no new links on this page: stop paging
                 polite_sleep(self.delay)

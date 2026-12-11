@@ -107,3 +107,16 @@ def test_google_style_cleanup():
             "Sunnyvale, CA, USA bar_chart Mid")
     assert F.clean_location(card.replace("Google", " "), "Network Engineer, Data Center") == \
         "Mountain View, CA, USA; Sunnyvale, CA, USA"
+
+
+def test_browser_title_picking():
+    from jobtracker.sources.browser import _pick_title
+    # Oracle: empty overlay link, title in a "title" element of the card
+    assert _pick_title({"text": "", "aria": "", "heading": "Network Engineer 2 - OCI",
+                        "card": "Network Engineer 2 - OCI\nAustin, TX"}) == "Network Engineer 2 - OCI"
+    # Meta: the link wraps the card; its first line is the title
+    assert _pick_title({"text": "Network Engineer, Production\nMenlo Park, CA", "aria": "", "heading": "",
+                        "card": ""}) == "Network Engineer, Production"
+    # Google: icon text in the link, real title in aria-label and heading
+    assert _pick_title({"text": "arrow_forward", "aria": "Learn more about Network Engineer, Edge",
+                        "heading": "Network Engineer, Edge", "card": ""}) == "Network Engineer, Edge"

@@ -73,10 +73,10 @@ companies:
     link_pattern: "/careers/applications/jobs/results/\\d+"
     pages: 3
 
-  - name: Meta
+  - name: Meta              # verified Dec 2026
     type: browser
     search_url: "https://www.metacareers.com/jobsearch?q={query}"
-    link_pattern: "metacareers\\.com/(?:v2/)?jobs/\\d{6,}"
+    link_pattern: "metacareers\\.com/(?:profile/job_details|v2/jobs|jobs)/\\d{6,}"
     scrolls: 6
     queries: ["network engineer", "production engineer network"]
 
@@ -103,7 +103,7 @@ companies:
     search_url: "https://explore.jobs.netflix.net/careers?query={query}"
     link_pattern: "explore\\.jobs\\.netflix\\.net/careers/job/\\d+"
 
-  - name: Oracle            # OCI networking. verify
+  - name: Oracle            # OCI networking. verified Dec 2026
     type: browser
     search_url: "https://careers.oracle.com/en/sites/jobsearch/jobs?keyword={query}&location=United%20States"
     link_pattern: "careers\\.oracle\\.com/.*/job/\\d+"
