@@ -89,3 +89,21 @@ def test_location(loc, region):
 ])
 def test_dfw(loc, dfw):
     assert F.is_dfw(loc) is dfw
+
+
+@pytest.mark.parametrize("loc,states", [
+    ("US, CA, Santa Clara", ["CA"]), ("Seattle, Washington, USA", ["WA"]), ("Plano, TX; Remote", ["TX"]),
+    ("Toronto, ON, CA", []), ("Taipei, Taiwan; Santa Clara, CA", ["CA"]), ("Washington, D.C.", ["DC"]),
+    ("New York, NY; Austin, TX", ["NY", "TX"]), ("Dallas, TX 75201", ["TX"]), ("Hawthorne", ["CA"]),
+    ("Bangalore, India", []), ("3 Locations", []),
+])
+def test_extract_states(loc, states):
+    assert F.extract_states(loc) == states
+
+
+def test_google_style_cleanup():
+    assert F.clean_title("Learn more about Network Engineer, Edge") == "Network Engineer, Edge"
+    card = ("Network Engineer, Data Center corporate_fare Google placeMountain View, CA, USA; "
+            "Sunnyvale, CA, USA bar_chart Mid")
+    assert F.clean_location(card.replace("Google", " "), "Network Engineer, Data Center") == \
+        "Mountain View, CA, USA; Sunnyvale, CA, USA"

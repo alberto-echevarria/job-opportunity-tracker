@@ -12,12 +12,20 @@ Config keys:
   page_start    first page number (default 1; some sites start at 0)
   scrolls       times to scroll for infinite-scroll pages (default 4)
   wait_ms       extra wait after load for client-side rendering (default 2500)
+  wait_for_links_s  how long to wait for job links to appear (default 20; slow sites need it)
+
+When a page yields no job links, a screenshot and the HTML are saved to
+data/debug/<company>.png/.html and the error says what page loaded (bot check,
+cookie wall, changed layout...).
 """
 from __future__ import annotations
 
 import re
 from urllib.parse import quote
 
+from pathlib import Path
+
+from ..filters import clean_location, clean_title
 from ..http import BROWSER_UA, polite_sleep
 from ..models import Job
 from ..progress import Progress
@@ -30,7 +38,8 @@ COLLECT_JS = r"""
   const h = card ? card.querySelector('h1,h2,h3,h4,[role="heading"]') : null;
   return {
     href: a.href,
-    text: (a.innerText || a.getAttribute('aria-label') || '').trim(),
+    text: (a.innerText || '').trim(),
+    aria: (a.getAttribute('aria-label') || a.getAttribute('title') || '').trim(),
     heading: h ? h.innerText.trim() : '',
     card: card ? card.innerText.trim().slice(0, 500) : ''
   };
@@ -40,15 +49,30 @@ COLLECT_JS = r"""
 GENERIC = {"learn more", "apply", "apply now", "view job", "see details", "details", "more", "read more"}
 
 
+def _usable(t: str) -> bool:
+    # icon fonts put names like "arrow_forward" in the link text
+    return 4 <= len(t) <= 160 and t.lower() not in GENERIC and not re.fullmatch(r"[a-z]+(_[a-z]+)+", t)
+
+
 def _pick_title(item: dict) -> str:
-    text = (item.get("text") or "").split("\n")[0].strip()
-    if 4 <= len(text) <= 160 and text.lower() not in GENERIC:
-        return text
-    head = (item.get("heading") or "").split("\n")[0].strip()
-    if head:
-        return head
+    """Links are often 'Learn more about <title>' (Google), icon-only, or 'View job'."""
+    text = clean_title((item.get("text") or "").split("\n")[0])
+    aria = clean_title(item.get("aria") or "")
+    head = clean_title((item.get("heading") or "").split("\n")[0])
+    if head and any(c and head in c for c in (text, aria)):
+        return head  # the card heading agrees with the link: most reliable
+    for c in (text, aria, head):
+        if _usable(c):
+            return c
     card = (item.get("card") or "").split("\n")
-    return card[0].strip() if card else ""
+    return clean_title(card[0]) if card else ""
+
+
+def _js_regex(pattern: str) -> tuple[str, str]:
+    """Python regex -> (JS source, flags); handles a leading (?i)."""
+    if pattern.startswith("(?i)"):
+        return pattern[4:], "i"
+    return pattern, ""
 
 
 def _job_id(href: str, match: re.Match) -> str:
@@ -73,7 +97,9 @@ class BrowserSource(Source):
                 ) from e
             bcfg = self.settings.get("browser") or {}
             self._pw = sync_playwright().start()
-            self._browser = self._pw.chromium.launch(headless=bcfg.get("headless", True))
+            # channel "chrome" uses your installed Google Chrome instead of the bundled Chromium
+            self._browser = self._pw.chromium.launch(headless=bcfg.get("headless", True),
+                                                     channel=bcfg.get("channel") or None)
             self._ctx = self._browser.new_context(
                 user_agent=BROWSER_UA, locale="en-US", viewport={"width": 1366, "height": 900}
             )
@@ -88,9 +114,36 @@ class BrowserSource(Source):
         except Exception:
             pass
         page.wait_for_timeout(int(self.cfg.get("wait_ms", 2500)))
+        self._status = resp.status if resp is not None else None
         if resp is not None and resp.status in (401, 403, 429):
-            raise RuntimeError(f"HTTP {resp.status} from {url} (site is blocking automated browsers)")
+            shot = self._save_debug(page)
+            raise RuntimeError(f"HTTP {resp.status} from {url}: the site is blocking automated browsers"
+                               + (f" (screenshot: {shot})" if shot else ""))
         return page
+
+    def _wait_for_links(self, page, pattern: str) -> None:
+        src, flags = _js_regex(pattern)
+        try:
+            page.wait_for_function(
+                "([src, flags]) => { const re = new RegExp(src, flags);"
+                " return [...document.querySelectorAll('a[href]')].some(a => re.test(a.href)); }",
+                arg=[src, flags], timeout=int(float(self.cfg.get("wait_for_links_s", 20)) * 1000))
+        except Exception:
+            pass  # handled by the caller: no links -> diagnostics
+
+    def _save_debug(self, page) -> str:
+        d = self.settings.get("debug_dir")
+        if not d:
+            return ""
+        try:
+            Path(d).mkdir(parents=True, exist_ok=True)
+            slug = "".join(ch if ch.isalnum() else "-" for ch in self.name.lower()).strip("-")
+            png = Path(d) / f"{slug}.png"
+            page.screenshot(path=str(png), full_page=False)
+            (Path(d) / f"{slug}.html").write_text(page.content(), encoding="utf-8")
+            return str(png)
+        except Exception:
+            return ""
 
     @property
     def queries(self) -> list[str]:
@@ -103,12 +156,14 @@ class BrowserSource(Source):
         pages = int(self.cfg.get("pages", 2)) if paged else 1
         start = int(self.cfg.get("page_start", 1))
         out: dict[str, Job] = {}
+        first_failure = ""
         bar = Progress(f"{self.tag}: loading search pages", len(self.queries) * pages)
         for q in self.queries:
             for p in range(start, start + pages):
                 bar.step(f"'{q}' page {p} ({len(out)} jobs so far)")
                 url = tmpl.format(query=quote(q), page=p)
                 page = self._load(url)
+                self._wait_for_links(page, self.cfg["link_pattern"])
                 if not paged:
                     for _ in range(int(self.cfg.get("scrolls", 4))):
                         page.mouse.wheel(0, 4000)
@@ -124,11 +179,10 @@ class BrowserSource(Source):
                     if not title:
                         continue
                     card = " ".join((item.get("card") or "").split())
-                    loc = card.replace(title, " ", 1)
-                    anchor = " ".join((item.get("text") or "").split())
-                    if anchor and anchor != title:
-                        loc = loc.replace(anchor, " ", 1)
-                    loc = " ".join(loc.split())[:200]
+                    for noise in (" ".join((item.get("text") or "").split()), self.name):
+                        if noise:
+                            card = card.replace(noise, " ")
+                    loc = clean_location(card, title)
                     if sid not in out or len(title) > len(out[sid].title):
                         out[sid] = Job(
                             company=self.name,
@@ -137,10 +191,18 @@ class BrowserSource(Source):
                             url=href.split("#")[0],
                             location=loc,
                         )
+                if not out and not first_failure:
+                    title = (page.title() or "").strip()[:80]
+                    shot = self._save_debug(page)
+                    first_failure = (f"no job links matching {self.cfg['link_pattern']!r} on {url} "
+                                     f"(HTTP {self._status}, page title: {title!r})"
+                                     + (f"; screenshot: {shot}" if shot else ""))
                 if paged and len(out) == before:
                     break  # no new links on this page: stop paging
                 polite_sleep(self.delay)
         bar.done()
+        if not out and first_failure:
+            raise RuntimeError(first_failure)
         return list(out.values())
 
     def fetch_details(self, job: Job) -> Job:

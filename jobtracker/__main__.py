@@ -87,6 +87,7 @@ def main(argv=None) -> int:
     data_dir = _abs(config.get("data_dir", "data"))
     out_dir = _abs(config.get("output_dir", "output"))
     db_path = data_dir / "jobs.db"
+    config["debug_dir"] = str(data_dir / "debug")  # browser sources save screenshots here when a site fails
     lock = data_dir / "run.lock"
 
     if args.cmd == "check":
@@ -127,7 +128,7 @@ def main(argv=None) -> int:
         print(report.build(store, out_dir, search, names))
         return 0
     if args.cmd == "list":
-        for j in matches(store.all_rows(include_closed=False), search):
+        for j in matches(store.all_rows(include_closed=False), search, names):
             if args.level and j["level"] != args.level:
                 continue
             flag = "DFW " if j["dfw"] else "    "

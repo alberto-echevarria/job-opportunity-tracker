@@ -121,7 +121,8 @@ def serve(ctx: Ctx, host: str, port: int) -> None:
             if path in ("/", "/index.html"):
                 st, s = Store(ctx.db_path), self._search()
                 try:
-                    html = render_html(matches(st.all_rows(), s), st.last_runs(), s, tracked_names(ctx, s))
+                    names = tracked_names(ctx, s)
+                    html = render_html(matches(st.all_rows(), s, names, apply_states=False), st.last_runs(), s, names)
                 finally:
                     st.close()
                 return self._html(html)
@@ -138,8 +139,9 @@ def serve(ctx: Ctx, host: str, port: int) -> None:
             if path == "/api/jobs":
                 st, s = Store(ctx.db_path), self._search()
                 try:
-                    data = {"jobs": matches(st.all_rows(), s), "runs": st.last_runs(),
-                            "companies": tracked_names(ctx, s),
+                    names = tracked_names(ctx, s)
+                    data = {"jobs": matches(st.all_rows(), s, names, apply_states=False), "runs": st.last_runs(),
+                            "companies": names, "states": s["states"],
                             "levels": s["levels"], "include_unclear": s["include_unclear"]}
                 finally:
                     st.close()

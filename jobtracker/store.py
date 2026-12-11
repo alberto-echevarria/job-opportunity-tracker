@@ -56,6 +56,23 @@ class Store:
         # transaction, and leaving it open locks the database for other connections.
         self.db.execute("UPDATE jobs SET status='not_a_fit' WHERE status='ignored'")
         self.db.commit()
+        self._repair_titles()
+
+    def _repair_titles(self) -> None:
+        """v0.4 stored some browser titles as 'Learn more about <title>' (Google) and the
+        title again at the start of the location. Clean those rows once."""
+        from .filters import clean_location, clean_title
+        bad = self.db.execute(
+            "SELECT key, title, location FROM jobs WHERE title LIKE 'Learn more%' OR title LIKE 'Read more%' "
+            "OR title LIKE 'See details%' OR title LIKE 'View job%' OR title LIKE 'Job details%' "
+            "OR title LIKE 'Apply %'").fetchall()
+        for r in bad:
+            t = clean_title(r["title"])
+            if t and t != r["title"]:
+                loc = clean_location((r["location"] or "").replace(r["title"], " "), t)
+                self.db.execute("UPDATE jobs SET title=?, location=? WHERE key=?", (t, loc, r["key"]))
+        if bad:
+            self.db.commit()
 
     def _migrate(self) -> None:
         """Upgrade a v0.1 database (which stored include/exclude decisions)."""

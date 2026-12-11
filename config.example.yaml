@@ -14,6 +14,8 @@ request_delay_seconds: 1.5
 browser:
   enabled: true          # set false if Playwright is not installed
   headless: true
+  # channel: chrome      # use your installed Google Chrome instead of the bundled Chromium;
+                          # some sites (e.g. Tesla) block the bundled one
   max_detail_pages_per_company: 40   # new job pages opened per company per run
 
 notify:

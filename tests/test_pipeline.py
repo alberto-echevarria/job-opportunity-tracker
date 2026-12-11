@@ -237,3 +237,44 @@ def test_open_store_does_not_lock_others(tmp_path):
     c.db.execute("PRAGMA busy_timeout = 500")
     assert c.set_status("Meta:1", "rejected")
     assert b.get("Meta:1")["status"] == "rejected"
+
+
+def _row(company, title, loc, **kw):
+    r = {"key": f"{company}:{title}", "company": company, "title": title, "location": loc, "region": "",
+         "details_done": 1, "req_years": 2, "remote": 0, "active": 1}
+    r.update(kw)
+    return r
+
+
+def test_us_only_is_strict_and_states_filter():
+    rows = [_row("A", "Network Engineer", "Plano, TX"), _row("A", "Network Engineer 2", "Bangalore, India"),
+            _row("A", "Network Engineer 3x", "Remote"), _row("B", "Network Engineer", "Seattle, WA"),
+            _row("B", "Network Engineer x", "Remote - US")]
+    got = {r["location"] for r in matches(rows, SEARCH)}
+    assert got == {"Plano, TX", "Seattle, WA", "Remote - US"}  # India and bare "Remote" dropped
+    tx = {r["location"] for r in matches(rows, {**SEARCH, "states": ["TX"]})}
+    assert tx == {"Plano, TX"}
+    remote = {r["location"] for r in matches(rows, {**SEARCH, "states": ["REMOTE"]})}
+    assert remote == {"Remote - US"}
+    page = matches(rows, {**SEARCH, "states": ["TX"]}, apply_states=False)  # page filters itself
+    assert len(page) == 3 and {tuple(r["states"]) for r in page} == {("TX",), ("WA",), ("US", "REMOTE")}
+
+
+def test_removed_company_hidden():
+    rows = [_row("Roblox", "Network Engineer", "San Mateo, CA"), _row("Meta", "Network Engineer", "Menlo Park, CA")]
+    assert [r["company"] for r in matches(rows, SEARCH, ["Meta", "Google"])] == ["Meta"]
+
+
+def test_repairs_learn_more_titles(tmp_path):
+    from jobtracker.models import Job
+    st = Store(tmp_path / "j.db")
+    t = "Learn more about Network Engineer, Edge"
+    st.insert(Job("Google", "9", t, "https://g/9", t + " corporate_fare placeAustin, TX, USA"), "us")
+    st.commit(); st.close()
+    r = Store(tmp_path / "j.db").get("Google:9")
+    assert r["title"] == "Network Engineer, Edge" and r["location"] == "Austin, TX, USA"
+
+
+def test_settings_states_validation():
+    v = settings.validate({**SEARCH, "states": ["tx", "ZZ", "remote", "CA"]})
+    assert v["states"] == ["CA", "REMOTE", "TX"]

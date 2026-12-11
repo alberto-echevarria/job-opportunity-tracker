@@ -22,6 +22,7 @@ def write_csv(rows: list[dict], path: Path) -> None:
 def render_html(rows: list[dict], runs: list[dict], search: dict, companies: list[str] | None = None) -> str:
     payload = json.dumps({
         "jobs": rows, "runs": runs, "levels": search["levels"], "companies": companies or [],
+        "states": search.get("states") or [],
         "include_unclear": search["include_unclear"],
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M"),
     })
@@ -31,8 +32,9 @@ def render_html(rows: list[dict], runs: list[dict], search: dict, companies: lis
 
 def build(store: Store, out_dir: Path, search: dict, companies: list[str] | None = None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    rows = matches(store.all_rows(), search)
-    write_csv(rows, out_dir / "jobs.csv")
+    all_rows = store.all_rows()
+    write_csv(matches(all_rows, search, companies), out_dir / "jobs.csv")  # honours the state filter
+    rows = matches(all_rows, search, companies, apply_states=False)       # page filters states itself
     path = out_dir / "index.html"
     path.write_text(render_html(rows, store.last_runs(), search, companies), encoding="utf-8")
     return path
@@ -71,6 +73,17 @@ details.panel>summary h2>span:first-child:before{content:"▸  ";color:var(--mut
 .chip.lv{padding:3px 10px;cursor:pointer;user-select:none}.chip.lv.on{background:#effaf4;border-color:#bfe3d1;color:var(--good)}
 .chips input{border:1px dashed var(--line);border-radius:99px;padding:4px 10px;font:inherit;font-size:13px;width:150px;background:#fff}
 #saved{color:var(--good);font-size:12.5px}
+.stwrap{position:relative}
+#stbtn{padding:7px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;cursor:pointer;white-space:nowrap}
+#stbtn.on{border-color:var(--accent);color:var(--accent)}
+#stpop{position:absolute;top:40px;right:0;z-index:5;width:560px;max-width:90vw;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.12);padding:12px 14px}
+#stpop .acts{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+#stpop .acts button{padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit;font-size:12.5px;cursor:pointer}
+#stpop .acts span{color:var(--mute);font-size:12px;margin-left:auto}
+#stgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 10px;max-height:340px;overflow:auto}
+#stgrid label{display:flex;gap:6px;align-items:center;font-size:13px;padding:2px 0;cursor:pointer}
+#stgrid label small{color:var(--mute);margin-left:auto}#stgrid label.zero{color:#aaa}
+#stgrid .sp{grid-column:1/-1;border-top:1px solid var(--line);margin:4px 0}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 32px;position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:2;margin-top:12px}
 .bar input[type=search]{flex:1;min-width:200px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
 select{padding:7px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
@@ -116,6 +129,8 @@ details.runs{margin-top:28px;color:var(--mute)}details.runs table{margin-top:10p
   <select id="company"><option value="">All companies</option></select>
   <select id="level"><option value="">All selected levels</option></select>
   <select id="status"></select>
+  <div class="stwrap"><button id="stbtn" type="button">States: All</button>
+    <div id="stpop" hidden><div class="acts"><button data-st="all">All states</button><button data-st="tx">Texas only</button><span id="stnote"></span></div><div id="stgrid"></div></div></div>
   <label class="chk"><input type="checkbox" id="dfw"> DFW / remote</label>
   <label class="chk"><input type="checkbox" id="closed"> Show closed</label>
 </div>
@@ -134,6 +149,34 @@ const cap = s => s[0].toUpperCase() + s.slice(1);
 const LV = ['intern','entry','junior','mid','senior','unclear'];
 const STATUS = [['new','New'], ['interested','Interested'], ['applied','Applied'], ['rejected','Rejected'], ['not_a_fit','Not a good match']];
 const CLOSED_OUT = ['rejected', 'not_a_fit'];
+const STATES = {AL:'Alabama',AK:'Alaska',AZ:'Arizona',AR:'Arkansas',CA:'California',CO:'Colorado',CT:'Connecticut',DE:'Delaware',
+  DC:'District of Columbia',FL:'Florida',GA:'Georgia',HI:'Hawaii',ID:'Idaho',IL:'Illinois',IN:'Indiana',IA:'Iowa',KS:'Kansas',KY:'Kentucky',
+  LA:'Louisiana',ME:'Maine',MD:'Maryland',MA:'Massachusetts',MI:'Michigan',MN:'Minnesota',MS:'Mississippi',MO:'Missouri',MT:'Montana',
+  NE:'Nebraska',NV:'Nevada',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NY:'New York',NC:'North Carolina',ND:'North Dakota',
+  OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',
+  TX:'Texas',UT:'Utah',VT:'Vermont',VA:'Virginia',WA:'Washington',WV:'West Virginia',WI:'Wisconsin',WY:'Wyoming'};
+const PSEUDO = {REMOTE: 'Remote', US: 'US, no state given'};
+let SEL = new Set(D.states || []);
+function stateLabel(){
+  const n = SEL.size;
+  $('stbtn').textContent = !n ? 'States: All' : n <= 3 ? 'States: ' + [...SEL].map(x => PSEUDO[x] ? PSEUDO[x] : x).join(', ') : `States: ${n} selected`;
+  $('stbtn').classList.toggle('on', n > 0);
+}
+function drawStates(){
+  const cnt = {};
+  D.jobs.filter(j => j.active).forEach(j => (j.states || []).forEach(x => cnt[x] = (cnt[x] || 0) + 1));
+  const box = (code, name) => `<label class="${cnt[code] ? '' : 'zero'}"><input type="checkbox" value="${code}" ${SEL.has(code) ? 'checked' : ''}>${esc(name)}<small>${cnt[code] || 0}</small></label>`;
+  $('stgrid').innerHTML = Object.entries(PSEUDO).map(([c, n]) => box(c, n)).join('') + '<div class="sp"></div>' +
+    Object.entries(STATES).sort((a, b) => a[1].localeCompare(b[1])).map(([c, n]) => box(c, n)).join('');
+  $('stnote').textContent = live ? (SEL.size ? 'Saved. Alerts use this too.' : 'None ticked = all states') : 'Not saved (snapshot)';
+  stateLabel();
+}
+async function saveStates(){
+  drawStates(); render();
+  if (!live) return;
+  const r = await fetch('api/settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({states: [...SEL]})});
+  if (!r.ok) alert('Could not save the state filter');
+}
 $('status').innerHTML = '<option value="">Any status</option>' + STATUS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('') +
   '<option value="!closed">Hide rejected & not a good match</option>';
 let sortK = 'first_seen', sortDir = -1;
@@ -158,7 +201,8 @@ function render(){
     (!q || `${j.title} ${j.company} ${j.location}`.toLowerCase().includes(q)) &&
     (!co || j.company === co) && (!lv || j.level === lv) &&
     (!st || (st === '!closed' ? !CLOSED_OUT.includes(j.status) : j.status === st)) &&
-    (!$('dfw').checked || j.dfw || j.remote) && ($('closed').checked || j.active));
+    (!$('dfw').checked || j.dfw || j.remote) && ($('closed').checked || j.active) &&
+    (!SEL.size || (j.states || []).some(x => SEL.has(x))));
   rows.sort((a, b) => { const x = a[sortK] ?? '', y = b[sortK] ?? ''; return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
   $('rows').innerHTML = rows.map(j => {
     const tags = [
@@ -181,7 +225,7 @@ function render(){
   $('runs').innerHTML = D.runs.map(r => `<tr><td>${esc(r.company)}</td><td>${r.at ? new Date(r.at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : ''}</td><td>${r.listed}</td>
     <td class="${r.ok ? '' : 'fail'}">${r.ok ? (r.listed ? 'ok' : 'ok but 0 jobs, check config') : esc(r.error)}</td></tr>`).join('');
 }
-async function reloadData(){ D = {...D, ...(await (await fetch('api/jobs')).json())}; fillSelects(); render(); }
+async function reloadData(){ D = {...D, ...(await (await fetch('api/jobs')).json())}; SEL = new Set(D.states || []); fillSelects(); drawStates(); render(); }
 document.addEventListener('change', async e => {
   const k = e.target.dataset && e.target.dataset.key;
   if (!k) return render();
@@ -289,8 +333,23 @@ $('track').addEventListener('keydown', e => {
   setTimeout(() => { const inp = document.querySelector(`[data-add="${k}"]`); if (inp) inp.focus(); }, 50);
 });
 
+// ---------------------------------------------------------------- state filter events
+$('stbtn').onclick = e => { e.stopPropagation(); $('stpop').hidden = !$('stpop').hidden; };
+document.addEventListener('click', e => { if (!$('stpop').hidden && !e.target.closest('.stwrap')) $('stpop').hidden = true; });
+$('stpop').addEventListener('change', e => {
+  if (e.target.type !== 'checkbox') return;
+  e.stopPropagation();
+  e.target.checked ? SEL.add(e.target.value) : SEL.delete(e.target.value);
+  saveStates();
+}, true);
+$('stpop').addEventListener('click', e => {
+  const a = e.target.dataset && e.target.dataset.st; if (!a) return;
+  SEL = a === 'all' || a === 'none' ? new Set() : new Set(['TX']);
+  saveStates();
+});
+
 // ---------------------------------------------------------------- start
-fillSelects(); render();
+fillSelects(); drawStates(); render();
 if (live) {
   $('nav').innerHTML = '<button class="btn primary" id="runbtn">Refresh</button><a class="btn" href="settings">Settings</a>';
   $('runbtn').onclick = refresh;

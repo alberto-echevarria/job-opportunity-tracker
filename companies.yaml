@@ -46,10 +46,6 @@ companies:
     type: greenhouse
     slug: databricks
 
-  - name: Roblox            # verify
-    type: greenhouse
-    slug: roblox
-
   - name: Intel             # verify
     type: workday
     host: intel.wd1.myworkdayjobs.com

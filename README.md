@@ -88,6 +88,8 @@ python -m jobtracker serve            # then open http://127.0.0.1:8088
 
 - **Refresh** starts a scan and opens a live panel showing every company: waiting, searching, reading postings (with a progress bar), done (listed / relevant / new), or failed (with the error). The list below fills in as each company finishes.
 - **What I'm tracking** (on the same page) shows the seniority levels and keyword lists. Click a level to turn it on or off. Remove a keyword with ×, or type one and press Enter. Level and title-keyword changes update the list immediately. Search-term changes apply from the next Refresh.
+- **States** (in the filter bar) lets you tick the US states to include, plus "Remote" and "US, no state given", with the number of matches for each. The choice is saved and also applies to alerts and the CSV export. With nothing ticked, all states are shown.
+- **US only** (on by default) keeps only jobs whose location is recognisably in the US. Postings that say just "Remote" with no country are left out.
 - **Settings** has the rest: year ranges, US only, companies on/off with a Test button, and an "Add a company" form.
 - Each row has a status menu (New, Interested, Applied, Rejected, Not a good match) that saves as you change it. Applied rows turn pale green, and Rejected or Not a good match rows turn pale red.
 
@@ -121,6 +123,14 @@ The Settings page has an "Add a company" form that does this for you and tests t
 - Browser: search the careers site for "network engineer" and copy the results URL, replacing the search term with `{query}` (and the page number with `{page}` if the URL has one). Open one job and write a regex that matches its URL as `link_pattern`. If the site loads results while you scroll, leave `{page}` out and set `scrolls`.
 
 Run `check --company <name>` after any change.
+
+## When a browser source fails
+
+If Source health shows "no job links found", the error includes the HTTP status and page title, and a screenshot plus the page HTML are saved in `data/debug/<company>.png` / `.html`. Open the screenshot:
+
+- **"Access Denied" or a bot check:** the site blocks automated browsers. Try `channel: chrome` under `browser:` in `config.yaml` (uses your installed Chrome). If it still fails, disable that company in Settings.
+- **A normal results page with jobs:** the site changed its layout. Its `link_pattern` in `companies.yaml` needs updating (copy a job URL from that page).
+- **A cookie banner or a blank page:** raise `wait_for_links_s` for that company.
 
 ## Known limits
 

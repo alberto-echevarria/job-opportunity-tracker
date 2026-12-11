@@ -26,6 +26,9 @@ DEFAULTS: dict = {
     "junior_max_years": 3,
     "mid_max_years": 6,
     "us_only": True,
+    # US states to include (two-letter codes, plus "REMOTE" and "US" for US roles with no
+    # state given). Empty = all states.
+    "states": [],
     # Typed into company search boxes (Workday, Amazon).
     "search_keywords": [
         "network engineer",
@@ -100,6 +103,9 @@ def validate(data: dict) -> dict:
     if not (0 <= e <= j <= m <= 30):
         raise ValueError("year bands must satisfy 0 ≤ entry ≤ junior ≤ mid ≤ 30")
     out.update(entry_max_years=e, junior_max_years=j, mid_max_years=m)
+    from .filters import STATE_CODES
+    st = data.get("states") or []
+    out["states"] = sorted({x.strip().upper() for x in st if x.strip().upper() in STATE_CODES | {"REMOTE", "US"}})
     for k in ("search_keywords", "browser_keywords", "title_keywords", "title_exclude",
               "title_force_include", "disabled_companies", "ignore_title_numbers"):
         v = data.get(k, [])

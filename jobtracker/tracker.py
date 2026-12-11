@@ -110,7 +110,7 @@ def run(config: dict, search: dict, companies: list[dict], store: Store, only: s
                     # intern/senior: the title decides the level, no need to open the posting
                     if job.key in fresh:
                         a = annotate(dict(store.get(job.key)), search)
-                        if a["match"]:
+                        if a["match"] and a["state_ok"]:
                             new_for_company += 1
                             if alert:
                                 res.new_matches.append(a)
@@ -133,7 +133,7 @@ def run(config: dict, search: dict, companies: list[dict], store: Store, only: s
                 store.save_details(job, f["years"], f["evidence"], f["region"], f["dfw"], f["remote"],
                                    f["clearance"])
                 a = annotate(dict(store.get(job.key)), search)
-                if a["match"]:
+                if a["match"] and a["state_ok"]:
                     new_for_company += 1
                     if alert:
                         res.new_matches.append(a)

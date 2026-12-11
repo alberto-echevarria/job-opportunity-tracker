@@ -274,3 +274,110 @@ def is_remote(text: str) -> bool:
 
 def needs_clearance(text: str) -> bool:
     return bool(CLEARANCE_RE.search(text or ""))
+
+
+# ---------------------------------------------------------------- US states
+
+STATE_NAMES = {
+    "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA",
+    "colorado": "CO", "connecticut": "CT", "delaware": "DE", "florida": "FL", "georgia": "GA",
+    "hawaii": "HI", "idaho": "ID", "illinois": "IL", "indiana": "IN", "iowa": "IA", "kansas": "KS",
+    "kentucky": "KY", "louisiana": "LA", "maine": "ME", "maryland": "MD", "massachusetts": "MA",
+    "michigan": "MI", "minnesota": "MN", "mississippi": "MS", "missouri": "MO", "montana": "MT",
+    "nebraska": "NE", "nevada": "NV", "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM",
+    "new york": "NY", "north carolina": "NC", "north dakota": "ND", "ohio": "OH", "oklahoma": "OK",
+    "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI", "south carolina": "SC",
+    "south dakota": "SD", "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT",
+    "virginia": "VA", "washington": "WA", "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY",
+    "district of columbia": "DC",
+}
+STATE_CODES = set(STATE_NAMES.values())
+# cities that big employers list without a state
+CITY_STATE = {
+    "santa clara": "CA", "sunnyvale": "CA", "mountain view": "CA", "menlo park": "CA", "palo alto": "CA",
+    "san jose": "CA", "cupertino": "CA", "san francisco": "CA", "fremont": "CA", "hawthorne": "CA",
+    "los angeles": "CA", "san diego": "CA", "irvine": "CA", "folsom": "CA", "santa monica": "CA",
+    "seattle": "WA", "redmond": "WA", "bellevue": "WA", "kirkland": "WA",
+    "austin": "TX", "dallas": "TX", "plano": "TX", "irving": "TX", "richardson": "TX", "frisco": "TX",
+    "fort worth": "TX", "westlake": "TX", "starbase": "TX", "mcgregor": "TX", "abilene": "TX", "houston": "TX",
+    "san antonio": "TX", "ashburn": "VA", "herndon": "VA", "reston": "VA", "mclean": "VA", "richmond": "VA",
+    "atlanta": "GA", "chicago": "IL", "denver": "CO", "boulder": "CO", "littleton": "CO", "boston": "MA",
+    "new york city": "NY", "durham": "NC", "raleigh": "NC", "charlotte": "NC", "phoenix": "AZ",
+    "chandler": "AZ", "portland": "OR", "hillsboro": "OR", "columbus": "OH", "new albany": "OH",
+    "tampa": "FL", "jacksonville": "FL", "orlando": "FL", "wilmington": "DE", "huntsville": "AL",
+    "salt lake city": "UT", "king of prussia": "PA", "pittsburgh": "PA", "philadelphia": "PA",
+}
+_CA_PROVINCES = {"ON", "BC", "QC", "AB", "MB", "NS", "NB", "SK", "NL", "PE"}
+_STATE_NAME_RE = re.compile(r"\b(" + "|".join(sorted(STATE_NAMES, key=len, reverse=True)) + r")\b", re.I)
+_CITY_RE = re.compile(r"\b(" + "|".join(sorted(CITY_STATE, key=len, reverse=True)) + r")\b", re.I)
+_DC_RE = re.compile(r"\bwashington,?\s*d\.?\s?c\.?\b", re.I)
+
+
+def extract_states(text: str) -> list[str]:
+    """US state codes mentioned in a location string, e.g. 'US, CA, Santa Clara; Plano, TX' -> ['CA', 'TX']."""
+    if not text:
+        return []
+    found: set[str] = set()
+    for seg in re.split(r"[;|/\n•]+|\s{2,}", text):
+        if NON_US_RE.search(seg) and not US_RE.search(seg):
+            continue  # e.g. "Toronto, ON, CA" or "Bangalore, India"
+        parts = [p.strip(" .()") for p in seg.split(",")]
+        if any(p in _CA_PROVINCES for p in parts):
+            continue
+        for p in parts:
+            m = re.fullmatch(r"([A-Z]{2})(?:\s+\d{5})?", p)
+            if m and m.group(1) in STATE_CODES:
+                found.add(m.group(1))
+        s2 = seg
+        if _DC_RE.search(s2):
+            found.add("DC")
+            s2 = _DC_RE.sub(" ", s2)
+        for m in _STATE_NAME_RE.finditer(s2):
+            found.add(STATE_NAMES[m.group(1).lower()])
+        for m in _CITY_RE.finditer(s2):
+            found.add(CITY_STATE[m.group(1).lower()])
+    return sorted(found)
+
+
+def is_us(text: str) -> bool:
+    return bool(extract_states(text)) or bool(US_RE.search(text or "")) or bool(
+        re.search(r"\b(US|USA)\b", text or ""))
+
+
+# ---------------------------------------------------------------- display cleanup
+
+_GENERIC_PREFIX = re.compile(
+    r"^\s*(learn more about|learn more|read more about|see details for|see details|view job|view details for|"
+    r"job details for|apply now for|apply for|apply to|apply now)\b\s*[:\-–—]?\s*",
+    re.I,
+)
+_LOC_PIECE = re.compile(  # "City, ST" or "City, State", city of up to 3 words, optional ", USA"
+    r"((?:[A-Z][A-Za-z.'\-]+ ){0,2}[A-Z][A-Za-z.'\-]+,\s*(?:[A-Z]{2}|"
+    + "|".join(n.title() for n in STATE_NAMES) + r")(?:,\s*(?:USA|US|United States))?)\b"
+)
+# Material icon names leak into innerText and are often glued to the next word ("placeAustin")
+_ICON_WORDS = re.compile(r"[a-z]+(?:_[a-z]+)+|\bplace(?=[A-Z]|\b)|\b(?:share|link|schedule)\b")
+
+
+def clean_title(text: str) -> str:
+    t = " ".join((text or "").split())
+    return _GENERIC_PREFIX.sub("", t).strip()
+
+
+def clean_location(text: str, title: str = "") -> str:
+    """Readable location from a card's text: keep 'City, ST' pieces when there are any."""
+    t = " ".join((text or "").split())
+    if title:
+        t = t.replace(title, " ")
+    t = _GENERIC_PREFIX.sub("", t)
+    t = _ICON_WORDS.sub(" ", t)
+    pieces = []
+    for m in _LOC_PIECE.finditer(t):
+        p = m.group(1).strip()
+        p = re.sub(r"^(?:and|or|in|at|Google|Meta|Apple)\s+", "", p)
+        if p not in pieces:
+            pieces.append(p)
+    if pieces:
+        more = f" +{len(pieces) - 4} more" if len(pieces) > 4 else ""
+        return "; ".join(pieces[:4]) + more
+    return " ".join(t.split())[:160]
