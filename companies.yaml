@@ -42,10 +42,6 @@ companies:
     type: greenhouse
     slug: cloudflare
 
-  - name: Databricks        # verify
-    type: greenhouse
-    slug: databricks
-
   - name: Intel             # verify
     type: workday
     host: intel.wd1.myworkdayjobs.com
@@ -55,11 +51,6 @@ companies:
     type: workday
     host: salesforce.wd12.myworkdayjobs.com
     site: External_Career_Site
-
-  - name: Equinix           # data centers incl. Dallas campus. verify
-    type: workday
-    host: equinix.wd1.myworkdayjobs.com
-    site: External
 
   - name: HPE (Juniper)     # verify
     type: workday

@@ -8,10 +8,10 @@ Every company publishes jobs through an ATS (Applicant Tracking System), and eac
 
 | Adapter | Companies (default list) | How |
 |---|---|---|
-| `greenhouse`, `ashby`, `lever` | SpaceX, OpenAI, Anthropic, xAI, CoreWeave, Cloudflare, Databricks, Roblox | Public job-board JSON APIs, whole board downloaded and filtered locally |
-| `workday` | NVIDIA, AT&T (+ early-career portal), Comcast, Intel, Salesforce, Equinix, HPE/Juniper | The JSON API behind each Workday careers page |
+| `greenhouse`, `ashby`, `lever` | SpaceX, OpenAI, Anthropic, xAI, CoreWeave, Cloudflare | Public job-board JSON APIs, whole board downloaded and filtered locally |
+| `workday` | NVIDIA, AT&T (+ early-career portal), Comcast, Capital One, Intel, Salesforce, HPE/Juniper | The JSON API behind each Workday careers page |
 | `amazon` | Amazon / AWS | amazon.jobs search JSON |
-| `browser` | Google, Meta, Apple, Microsoft, Tesla, Netflix, Oracle, Cisco, Verizon, T-Mobile, Nokia, Ericsson | Headless Chromium (Playwright) loads the public search page and job pages |
+| `browser` | Google, Meta, Apple, Microsoft, Tesla, Netflix, Oracle, Cisco, Verizon, T-Mobile, Nokia, Ericsson, Lockheed Martin, AMD, Citi, JPMorgan Chase | Headless Chromium (Playwright) loads the public search page and job pages |
 
 For each listed job the tracker stores facts: the title, location, and the years of experience the posting asks for. It reads the required-qualifications section and keeps the lowest "N+ years" figure, so it errs toward including roles. Postings with intern or senior titles aren't opened, because the title already decides their level. The seniority level and whether a job matches are worked out from those facts when you view the list. That's why changing levels or keywords updates the list instantly, with no new scan.
 
