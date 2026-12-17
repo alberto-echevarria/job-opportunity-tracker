@@ -9,3 +9,5 @@ logs/
 search.yaml
 *.lock
 .DS_Store
+CLAUDE.local.md
+.vscode/

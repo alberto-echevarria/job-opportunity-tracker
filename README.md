@@ -67,7 +67,15 @@ Enable channels in `config.yaml` under `notify:` and put the secrets in `.env`:
 
 Run `python -m jobtracker test-notify` to confirm each channel works.
 
-## Schedule it (systemd, twice a day)
+## Schedule it on macOS (launchd)
+
+```bash
+sh deploy/macos/install.sh
+```
+
+This installs two agents for the current folder: a scan at 07:40, 17:40 and at login, and the web app always on at http://127.0.0.1:8088. Remove them with `sh deploy/macos/install.sh uninstall`.
+
+## Schedule it on Linux (systemd, twice a day)
 
 ```bash
 mkdir -p ~/.config/systemd/user
